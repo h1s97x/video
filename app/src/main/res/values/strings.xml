@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">视频</string>
+    <string name="notification_channel_name">播放控制</string>
+    <string name="notification_channel_description">显示正在播放的视频与播放控制按钮</string>
+    <string name="action_play">播放</string>
+    <string name="action_pause">暂停</string>
+    <string name="action_previous">上一首</string>
+    <string name="action_next">下一首</string>
+    <string name="action_close">关闭</string>
+    <string name="pip_description">画中画</string>
 </resources>

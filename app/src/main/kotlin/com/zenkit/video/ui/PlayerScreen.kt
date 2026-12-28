@@ -126,6 +126,7 @@ private data class PlayerHud(val icon: ImageVector?, val label: String, val frac
  *   横滑调进度、左半屏竖滑调亮度、右半屏竖滑调音量
  * - 底部控制：进度条、倍速、循环模式、字幕、播放队列；字幕外挂 SRT 叠加显示
  * - 进入播放器隐藏系统栏并保持常亮，退出时恢复亮度、系统栏与竖屏方向
+ * - 画中画（inPip）：隐藏控制层、手势与提示，只保留画面与字幕；退出小窗恢复控制层
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,6 +136,8 @@ fun PlayerScreen(
     surfaceHost: VideoSurfaceHost,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    inPip: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     val palette = LocalVideoPalette.current
     val context = LocalContext.current
@@ -194,6 +197,19 @@ fun PlayerScreen(
     // 底部面板打开时，系统返回键先关闭面板而不是直接退出播放器
     BackHandler(enabled = sheet != null) { sheet = null }
 
+    // 进入画中画：收起控制层 / 面板 / 手势状态；退出小窗回到全屏时恢复控制层
+    LaunchedEffect(inPip) {
+        if (inPip) {
+            sheet = null
+            hud = null
+            dragMode = GestureMode.NONE
+            dragFraction = null
+            controlsVisible = false
+        } else {
+            controlsVisible = true
+        }
+    }
+
     // 续播提示约 5 秒后自动收起
     LaunchedEffect(videoId, route.resumeFromMs) {
         if (route.resumeFromMs > 0L) {
@@ -252,11 +268,12 @@ fun PlayerScreen(
         // 1. 画面：按视频宽高比居中自适应
         VideoSurfaceStage(aspect = route.videoAspect, host = surfaceHost)
 
-        // 2. 手势层（铺满全屏）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(videoId) {
+        // 2. 手势层（铺满全屏；画中画小窗不接收手势）
+        if (!inPip) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(videoId) {
                     detectTapGestures(
                         onTap = {
                             controlsVisible = if (currentRoute.isPlaying) !controlsVisible else true
@@ -370,11 +387,12 @@ fun PlayerScreen(
                         onDragCancel = { dragMode = GestureMode.NONE },
                     )
                 },
-        )
+            )
+        }
 
-        // 3. 错误覆盖层（阻断下层手势）
+        // 3. 错误覆盖层（阻断下层手势；小窗中不显示）
         val error = route.error
-        if (error != null) {
+        if (error != null && !inPip) {
             ErrorOverlay(
                 message = error,
                 onRetry = {
@@ -394,14 +412,14 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 104.dp),
+                    .padding(start = 20.dp, end = 20.dp, bottom = if (inPip) 8.dp else 104.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = cue.text,
                     color = Color.White,
-                    fontSize = 16.sp,
-                    lineHeight = 23.sp,
+                    fontSize = if (inPip) 13.sp else 16.sp,
+                    lineHeight = if (inPip) 18.sp else 23.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     style = TextStyle(
@@ -417,7 +435,7 @@ fun PlayerScreen(
 
         // 5. 缓冲指示
         val buffering = route.phase == PlaybackPhase.BUFFERING && error == null
-        if (buffering) {
+        if (buffering && !inPip) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center).size(44.dp),
                 color = Color.White,
@@ -427,7 +445,7 @@ fun PlayerScreen(
 
         // 6. 顶部栏：返回 / 标题与序号 / 横竖屏
         AnimatedVisibility(
-            visible = controlsVisible && error == null,
+            visible = controlsVisible && error == null && !inPip,
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -465,6 +483,17 @@ fun PlayerScreen(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
+                if (onEnterPip != null) {
+                    RoundGlassButton(
+                        icon = VideoIcons.Pip,
+                        contentDescription = "画中画",
+                        onClick = {
+                            haptics.tick()
+                            onEnterPip()
+                        },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 RoundGlassButton(
                     icon = VideoIcons.Rotate,
                     contentDescription = "横竖屏切换",
@@ -474,7 +503,7 @@ fun PlayerScreen(
         }
 
         // 7. 中间播放控制：上一首 / 播放暂停（播完为重播）/ 下一首
-        val showTransport = error == null && !buffering && (controlsVisible || route.phase == PlaybackPhase.ENDED)
+        val showTransport = error == null && !buffering && !inPip && (controlsVisible || route.phase == PlaybackPhase.ENDED)
         AnimatedVisibility(
             visible = showTransport,
             enter = fadeIn(tween(160)),
@@ -531,7 +560,7 @@ fun PlayerScreen(
 
         // 8. 底部控制：进度条 + 倍速 / 循环 / 字幕 / 队列
         AnimatedVisibility(
-            visible = controlsVisible && error == null,
+            visible = controlsVisible && error == null && !inPip,
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -630,7 +659,7 @@ fun PlayerScreen(
         }
 
         // 9. 续播提示
-        if (route.resumeFromMs > 0L && error == null) {
+        if (route.resumeFromMs > 0L && error == null && !inPip) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -671,7 +700,7 @@ fun PlayerScreen(
 
         // 10. 手势 / 双击 / 横竖屏 HUD
         val currentHud = hud
-        if (currentHud != null && error == null) {
+        if (currentHud != null && error == null && !inPip) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -714,7 +743,7 @@ fun PlayerScreen(
 
         // 11. 倍速 / 队列 / 字幕面板
         val currentSheet = sheet
-        if (currentSheet != null && error == null) {
+        if (currentSheet != null && error == null && !inPip) {
             ModalBottomSheet(
                 onDismissRequest = { sheet = null },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

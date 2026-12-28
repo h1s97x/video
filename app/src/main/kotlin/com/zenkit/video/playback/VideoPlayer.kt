@@ -41,6 +41,9 @@ interface VideoPlayer {
 
     /** 以 [queue] 为播放队列从 [startIndex] 开始播放，起始位置由调用方在收到首个快照后用 [seekTo] 指定。 */
     fun play(queue: List<VideoItem>, startIndex: Int, speed: Float)
+
+    /** 恢复播放（已暂停时继续；播完则从头重播）。 */
+    fun play()
     fun togglePlayPause()
     fun pause()
     fun stop()

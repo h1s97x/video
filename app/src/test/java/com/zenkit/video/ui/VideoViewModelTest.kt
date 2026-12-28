@@ -122,6 +122,13 @@ class VideoViewModelTest {
             if (snapshot.isPlaying) emit(snapshot.copy(isPlaying = false))
         }
 
+        override fun play() {
+            calls += "play"
+            if (snapshot.isPlaying) return
+            if (snapshot.phase == PlaybackPhase.ENDED) positionMs = 0L
+            emit(snapshot.copy(isPlaying = true))
+        }
+
         override fun stop() {
             calls += "stop"
             positionMs = 0L
@@ -749,16 +756,17 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun onAppBackgroundedPausesAndPersists() {
+    fun onAppBackgroundedPersistsWithoutPausing() {
         val env = newEnv(videos = listOf(sampleVideo(1)))
         env.vm.refresh()
         env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
         env.player.becomeReady(60_000L)
         env.player.positionMs = 8_000L
 
+        // 退到后台不再暂停：继续播放由前台服务与通知栏控制，只保存当前位置
         env.vm.onAppBackgrounded()
-        assertTrue(env.player.calls.contains("pause"))
-        assertEquals(false, env.vm.state.value.player?.isPlaying)
+        assertFalse(env.player.calls.contains("pause"))
+        assertEquals(true, env.vm.state.value.player?.isPlaying)
         assertEquals(1, env.prefs.saveHistoryCount)
         assertEquals(8_000L, env.prefs.history.first().positionMs)
     }
@@ -779,7 +787,8 @@ class VideoViewModelTest {
 
         env.vm.endExternalPicker()
         env.vm.onAppBackgrounded()
-        assertTrue(env.player.calls.contains("pause"))
+        assertFalse(env.player.calls.contains("pause"))
+        assertEquals(true, env.vm.state.value.player?.isPlaying)
         assertEquals(1, env.prefs.saveHistoryCount)
         assertEquals(8_000L, env.prefs.history.first().positionMs)
     }

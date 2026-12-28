@@ -228,6 +228,27 @@ object VideoIcons {
         }
     }
 
+    /** 画中画：大圆角框 + 右下角小窗口。 */
+    val Pip: ImageVector by lazy {
+        strokeIcon("Pip") {
+            moveTo(6.5f, 4f)
+            lineTo(17.5f, 4f)
+            curveTo(18.9f, 4f, 20f, 5.1f, 20f, 6.5f)
+            lineTo(20f, 17.5f)
+            curveTo(20f, 18.9f, 18.9f, 20f, 17.5f, 20f)
+            lineTo(6.5f, 20f)
+            curveTo(5.1f, 20f, 4f, 18.9f, 4f, 17.5f)
+            lineTo(4f, 6.5f)
+            curveTo(4f, 5.1f, 5.1f, 4f, 6.5f, 4f)
+            close()
+            moveTo(12.6f, 12.6f)
+            lineTo(17f, 12.6f)
+            lineTo(17f, 16.2f)
+            lineTo(12.6f, 16.2f)
+            close()
+        }
+    }
+
     /** 字幕：圆角框 + 两行文字线。 */
     val Caption: ImageVector by lazy {
         strokeIcon("Caption") {

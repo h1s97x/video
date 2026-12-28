@@ -56,10 +56,12 @@ fun VideoApp(
     viewModel: VideoViewModel,
     thumbnailLoader: VideoThumbnailLoader,
     surfaceHost: VideoSurfaceHost,
+    inPip: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     VideoTheme {
         CompositionLocalProvider(LocalThumbnailLoader provides thumbnailLoader) {
-            VideoContent(viewModel = viewModel, surfaceHost = surfaceHost)
+            VideoContent(viewModel = viewModel, surfaceHost = surfaceHost, inPip = inPip, onEnterPip = onEnterPip)
         }
     }
 }
@@ -68,6 +70,8 @@ fun VideoApp(
 private fun VideoContent(
     viewModel: VideoViewModel,
     surfaceHost: VideoSurfaceHost,
+    inPip: Boolean,
+    onEnterPip: (() -> Unit)?,
 ) {
     val palette = LocalVideoPalette.current
     val context = LocalContext.current
@@ -182,6 +186,8 @@ private fun VideoContent(
                     viewModel = viewModel,
                     surfaceHost = surfaceHost,
                     onClose = viewModel::closePlayer,
+                    inPip = inPip,
+                    onEnterPip = onEnterPip,
                 )
             }
         }

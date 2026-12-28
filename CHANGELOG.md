@@ -8,10 +8,13 @@ The format is based on Keep a Changelog.
 
 ### Added
 
+- 后台播放与通知栏媒体控制：新增 `PlaybackService`（`mediaPlayback` 前台服务），使用平台 `MediaSession` + `Notification.MediaStyle` 提供上一首 / 播放暂停 / 下一首 / 关闭四个操作，通知标题为视频名、副标题为“序号 / 总数 · 时长”，点击通知回到播放器，锁屏 / 耳机按键经 `MediaSession.Callback` 转发到播放内核；`VideoPlayer` 新增 `play()`（暂停后继续，播完从头重播）；`ExoPlayerVideoPlayer` 在队列非空时启动服务、清空队列或释放时停止服务；`AndroidManifest.xml` 声明 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`POST_NOTIFICATIONS` 与 `PlaybackService`；新增 6 个通知状态栏矢量图标（`ic_stat_video` / `play` / `pause` / `previous` / `next` / `close`）与通知渠道文案。
+- 画中画（PiP）：新增纯 Kotlin `PipPolicy`（宽高比夹紧到 0.4184–2.39，非法回退 16:9，换算千分比 `Rational`）；`MainActivity` 声明 `supportsPictureInPicture`、`configChanges` 与 `singleTop`，播放器内点右上角画中画按钮进入小窗，Android 12+ 通过 `setAutoEnterEnabled` 在播放中按 Home 自动进入，Android 12 以下在 `onUserLeaveHint` 主动进入，并提供上一首 / 播放暂停 / 下一首 `RemoteAction`；进入小窗后 `PlayerScreen` 隐藏手势、控制层、面板、HUD、缓冲与错误覆盖层，只保留画面与字幕（缩小字号与底边距），退出小窗恢复控制层；`VideoIcons` 新增 `Pip` 图标。
 - 外挂字幕格式扩展：新增 `SubtitleFormat` / `SubtitleParser` 统一入口，按扩展名与内容自动识别 SRT、WebVTT、ASS / SSA，并在扩展名与内容不符时回退尝试其余解析器；新增 `VttParser`（跳过 `WEBVTT` 头与 `NOTE` / `STYLE` / `REGION` 块，剥离 `<v>` / `<c>` / 时间戳等内联标签并还原常见实体）与 `AssParser`（只解析 `[Events]` 段的 `Dialogue:`，支持自定义 `Format` 列顺序、厘秒时间、`\N` / `\n` / `\h` 转义，去掉 `{...}` 覆盖标签，跳过 `Comment:`）；`SubtitleMatcher` 限定支持的扩展名并支持 `.vtt` / `.ass` / `.ssa` 语言后缀；`MediaStoreVideoSource.findSidecarSubtitles` 同时查询 srt / vtt / ass / ssa；播放器字幕面板文案与错误提示同步。
 
 ### Changed
 
+- 应用退到后台 / 画中画时不再暂停播放，改为只保存当前位置，由前台服务与通知栏继续控制播放（`VideoViewModel.onAppBackgrounded` 与 `MainActivity.onStop`）；文件选择器打开期间仍跳过。
 - 应用图标由占位图标替换为 ZenKit v2 统一图标（`zenkit-app-icons-v2` 的 `video`，莓果紫 `#A94BD9`）：`mipmap-xxxhdpi/ic_launcher_foreground.png` 与 `ic_launcher_background.png`（432×432）直接取自资产包作为自适应前景 / 背景层，`mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用 `@mipmap` 图层；由 `video.png`（1024×1024）缩放生成 mdpi–xxxhdpi（48 / 72 / 96 / 144 / 192 px）的 `ic_launcher.png` 与 `ic_launcher_round.png` 传统兜底；README / TODO 同步。
 - 权限引导页底部说明由“无网络权限”改为“不联网”：`media3-exoplayer` 合并清单会带入 `ACCESS_NETWORK_STATE` 与 `WAKE_LOCK`，应用未申请 `INTERNET` 权限、无法联网；README / TODO 同步说明，TODO 补充模拟器实测范围与未验证项。
 

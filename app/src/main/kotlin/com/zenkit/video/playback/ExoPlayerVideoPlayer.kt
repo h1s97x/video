@@ -17,9 +17,10 @@ import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 
 /**
- * 基于 Media3 ExoPlayer 的播放内核（应用内播放，无后台 Service，退出界面即暂停）。
+ * 基于 Media3 ExoPlayer 的播放内核（支持后台播放，由 [PlaybackService] 提供前台服务、媒体会话与通知栏控制）。
  * - 懒创建 ExoPlayer；音频属性按媒体 / 影片设置并自动处理音频焦点与耳机拔出暂停
  * - 队列内自动连播由 ExoPlayer 完成，循环模式映射为 REPEAT_MODE_OFF / ALL / ONE
+ * - 队列开始播放时启动 [PlaybackService]，队列清空（停止 / 退出播放器）时停止服务
  * - 快照字段只在值变化时通知监听器；回调都发生在主线程
  */
 class ExoPlayerVideoPlayer(
@@ -31,6 +32,7 @@ class ExoPlayerVideoPlayer(
     private var surfaceView: SurfaceView? = null
     private var snapshotState = PlayerSnapshot()
     private val listeners = mutableListOf<(PlayerSnapshot) -> Unit>()
+    private var serviceStarted = false
 
     override val snapshot: PlayerSnapshot get() = snapshotState
 
@@ -77,6 +79,20 @@ class ExoPlayerVideoPlayer(
     private fun notifyListeners() {
         val current = snapshotState
         for (listener in listeners.toList()) listener(current)
+        syncPlaybackService()
+    }
+
+    /** 队列非空时确保后台播放服务已启动（只启动一次），队列清空时停止服务。 */
+    private fun syncPlaybackService() {
+        if (snapshotState.hasQueue) {
+            if (!serviceStarted) {
+                serviceStarted = true
+                runCatching { PlaybackService.start(appContext) }
+            }
+        } else if (serviceStarted) {
+            serviceStarted = false
+            runCatching { PlaybackService.stop(appContext) }
+        }
     }
 
     override fun play(queue: List<VideoItem>, startIndex: Int, speed: Float) {
@@ -108,6 +124,12 @@ class ExoPlayerVideoPlayer(
         notifyListeners()
     }
 
+    override fun play() {
+        val exo = player ?: return
+        if (snapshotState.phase == PlaybackPhase.ENDED) exo.seekTo(0L)
+        exo.playWhenReady = true
+    }
+
     override fun togglePlayPause() {
         val exo = player ?: return
         if (snapshotState.phase == PlaybackPhase.ENDED) {
@@ -132,6 +154,7 @@ class ExoPlayerVideoPlayer(
             snapshotState = reset
             notifyListeners()
         }
+        syncPlaybackService()
     }
 
     override fun seekTo(positionMs: Long) {
@@ -228,6 +251,10 @@ class ExoPlayerVideoPlayer(
         player = null
         listeners.clear()
         snapshotState = PlayerSnapshot()
+        if (serviceStarted) {
+            serviceStarted = false
+            runCatching { PlaybackService.stop(appContext) }
+        }
     }
 
     private fun effectiveDuration(): Long {

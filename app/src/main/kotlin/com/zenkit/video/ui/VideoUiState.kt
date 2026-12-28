@@ -24,7 +24,7 @@ data class FolderRoute(val folderKey: Long, val name: String)
 /** 最近播放列表的一项：视频 + 对应的播放记录。 */
 data class RecentItem(val video: VideoItem, val entry: HistoryEntry)
 
-/** 当前视频的字幕状态（外挂 SRT）。 */
+/** 当前视频的字幕状态（外挂 SRT / WebVTT / ASS）。 */
 data class SubtitleState(
     val cues: List<SubtitleCue> = emptyList(),
     val visible: Boolean = true,

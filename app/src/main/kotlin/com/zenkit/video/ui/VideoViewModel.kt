@@ -322,11 +322,10 @@ class VideoViewModel(
         recordPosition(video, pos, route.durationMs)
     }
 
-    /** 应用退到后台：暂停播放并立刻保存当前位置。 */
+    /** 应用退到后台 / 画中画：立刻保存当前位置；播放继续由前台服务与通知栏控制（不暂停）。 */
     fun onAppBackgrounded() {
         if (externalPickerOpen) return
         if (_state.value.player == null) return
-        player.pause()
         persistCurrentPosition()
     }
 
