@@ -26,6 +26,10 @@ app/src/main/kotlin/com/zenkit/video/
                           VideoItem / VideoTitles（视频模型与标题）、VideoFormatter（时长 / 大小 / 清晰度 / 进度 / 日期）、
                           VideoFolderLabels（目录中文名）、VideoTimeline（按日期分组）、VideoFolderGrouper（按目录分组）、
                           VideoSearch（多关键词搜索）、PermissionPolicy（读取权限策略）
+  domain/playback/        播放规则（纯 Kotlin）：
+                          HistoryEntry / ResumePolicy / PlaybackHistory（播放历史与断点续播）、
+                          HistoryCodec（历史文本快照编解码）、PlaybackSpeed / RepeatMode / PlaybackQueue（倍速、循环模式、队列上一首 / 下一首）
+  domain/VideoPreferences.kt  持久化偏好接口（历史与倍速）
 ```
 
 ## 构建与测试
