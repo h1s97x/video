@@ -1,0 +1,63 @@
+package com.zenkit.video.playback
+
+import android.view.SurfaceView
+import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.RepeatMode
+
+/** 播放阶段。 */
+enum class PlaybackPhase { IDLE, BUFFERING, READY, ENDED }
+
+/**
+ * 播放内核对外暴露的不可变快照，界面与 ViewModel 只读它来渲染。
+ * 下标、时长、宽高比、错误信息都在这里，避免界面直接接触 ExoPlayer 类型。
+ */
+data class PlayerSnapshot(
+    val queue: List<VideoItem> = emptyList(),
+    val index: Int = -1,
+    val isPlaying: Boolean = false,
+    val phase: PlaybackPhase = PlaybackPhase.IDLE,
+    val durationMs: Long = 0L,
+    val speed: Float = PlaybackSpeed.DEFAULT,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val videoAspect: Float = VideoItem.DEFAULT_ASPECT,
+    val error: String? = null,
+) {
+    val currentVideo: VideoItem? get() = queue.getOrNull(index)
+    val hasQueue: Boolean get() = currentVideo != null
+    val isBuffering: Boolean get() = phase == PlaybackPhase.BUFFERING
+    val isEnded: Boolean get() = phase == PlaybackPhase.ENDED
+    val hasError: Boolean get() = error != null
+}
+
+/**
+ * 播放内核抽象：命令式接口 + 快照监听。
+ * 监听器在主线程回调，实现需保证回调发生在对应命令 / 内核状态变化之后。
+ */
+interface VideoPlayer {
+    val snapshot: PlayerSnapshot
+    fun addListener(listener: (PlayerSnapshot) -> Unit)
+    fun removeListener(listener: (PlayerSnapshot) -> Unit)
+
+    /** 以 [queue] 为播放队列从 [startIndex] 开始播放，起始位置由调用方在收到首个快照后用 [seekTo] 指定。 */
+    fun play(queue: List<VideoItem>, startIndex: Int, speed: Float)
+    fun togglePlayPause()
+    fun pause()
+    fun stop()
+    fun seekTo(positionMs: Long)
+    fun seekBy(deltaMs: Long)
+
+    /** 跳到队列第 [index] 项并开始播放。 */
+    fun jumpTo(index: Int)
+    fun next()
+    fun previous()
+    fun setSpeed(speed: Float)
+    fun setRepeatMode(mode: RepeatMode)
+    fun currentPositionMs(): Long
+    fun release()
+}
+
+/** 视频画面宿主：由播放界面把 SurfaceView 交给内核绑定。 */
+interface VideoSurfaceHost {
+    fun setSurfaceView(view: SurfaceView?)
+}

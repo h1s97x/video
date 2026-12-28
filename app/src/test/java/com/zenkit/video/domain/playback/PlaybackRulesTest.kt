@@ -99,4 +99,24 @@ class PlaybackRulesTest {
         assertTrue(PlaybackQueue.shouldAutoAdvance(2, 3, RepeatMode.ONE))
         assertFalse(PlaybackQueue.shouldAutoAdvance(0, 0, RepeatMode.ALL))
     }
+
+    @Test
+    fun manualNextTreatsSingleLoopAsListLoop() {
+        assertEquals(1, PlaybackQueue.manualNextIndex(0, 3, RepeatMode.ONE))
+        assertEquals(0, PlaybackQueue.manualNextIndex(2, 3, RepeatMode.ONE))
+        assertEquals(0, PlaybackQueue.manualNextIndex(0, 1, RepeatMode.ONE))
+        assertEquals(0, PlaybackQueue.manualNextIndex(2, 3, RepeatMode.ALL))
+        assertEquals(1, PlaybackQueue.manualNextIndex(0, 3, RepeatMode.OFF))
+        assertNull(PlaybackQueue.manualNextIndex(2, 3, RepeatMode.OFF))
+        assertNull(PlaybackQueue.manualNextIndex(0, 0, RepeatMode.ALL))
+    }
+
+    @Test
+    fun manualPreviousTreatsSingleLoopAsListLoop() {
+        assertEquals(2, PlaybackQueue.manualPreviousIndex(0, 3, RepeatMode.ONE))
+        assertEquals(1, PlaybackQueue.manualPreviousIndex(2, 3, RepeatMode.ONE))
+        assertEquals(0, PlaybackQueue.manualPreviousIndex(1, 3, RepeatMode.OFF))
+        assertEquals(0, PlaybackQueue.manualPreviousIndex(0, 3, RepeatMode.OFF))
+        assertEquals(0, PlaybackQueue.manualPreviousIndex(0, 0, RepeatMode.ALL))
+    }
 }

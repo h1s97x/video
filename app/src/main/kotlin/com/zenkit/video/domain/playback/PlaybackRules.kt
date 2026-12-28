@@ -78,4 +78,20 @@ object PlaybackQueue {
     /** 当前视频播完后是否会自动切到下一个。 */
     fun shouldAutoAdvance(index: Int, size: Int, repeatMode: RepeatMode): Boolean =
         nextIndex(index, size, repeatMode) != null
+
+    /** 手动点“下一首”：单曲循环也照常切到下一个（队列只有一条时回到自身）。顺序播放到末尾返回 null。 */
+    fun manualNextIndex(current: Int, size: Int, repeatMode: RepeatMode): Int? {
+        if (size <= 0) return null
+        val cur = clampIndex(current, size)
+        val mode = if (repeatMode == RepeatMode.ONE) RepeatMode.ALL else repeatMode
+        return nextIndex(cur, size, mode)
+    }
+
+    /** 手动点“上一首”：单曲循环也照常切到上一个；顺序播放 / 列表循环在首项时返回当前（重播当前）。 */
+    fun manualPreviousIndex(current: Int, size: Int, repeatMode: RepeatMode): Int {
+        if (size <= 0) return 0
+        val cur = clampIndex(current, size)
+        val mode = if (repeatMode == RepeatMode.ONE) RepeatMode.ALL else repeatMode
+        return previousIndex(cur, size, mode) ?: cur
+    }
 }

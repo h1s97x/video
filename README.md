@@ -39,6 +39,9 @@ app/src/main/kotlin/com/zenkit/video/
                           MediaStoreVideoSource（MediaStore.Video 扫描、外挂 .srt 查询、字幕读取）、
                           VideoThumbnailLoader（视频缩略图 LruCache）、
                           SharedPrefsVideoPreferences（播放历史与倍速持久化）、AppContainer（手动依赖注入）
+  playback/               播放内核：
+                          VideoPlayer / PlayerSnapshot / VideoSurfaceHost（内核接口与快照）、
+                          ExoPlayerVideoPlayer（Media3 ExoPlayer 封装：队列自动连播、循环模式、倍速、音频焦点）
   VideoApplication.kt     持有 AppContainer
 ```
 

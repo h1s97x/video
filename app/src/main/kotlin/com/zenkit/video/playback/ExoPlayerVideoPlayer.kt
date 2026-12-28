@@ -1,0 +1,332 @@
+package com.zenkit.video.playback
+
+import android.content.Context
+import android.view.SurfaceView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
+import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.playback.PlaybackQueue
+import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.RepeatMode
+
+/**
+ * 基于 Media3 ExoPlayer 的播放内核（应用内播放，无后台 Service，退出界面即暂停）。
+ * - 懒创建 ExoPlayer；音频属性按媒体 / 影片设置并自动处理音频焦点与耳机拔出暂停
+ * - 队列内自动连播由 ExoPlayer 完成，循环模式映射为 REPEAT_MODE_OFF / ALL / ONE
+ * - 快照字段只在值变化时通知监听器；回调都发生在主线程
+ */
+class ExoPlayerVideoPlayer(
+    context: Context,
+) : VideoPlayer, VideoSurfaceHost {
+
+    private val appContext = context.applicationContext
+    private var player: ExoPlayer? = null
+    private var surfaceView: SurfaceView? = null
+    private var snapshotState = PlayerSnapshot()
+    private val listeners = mutableListOf<(PlayerSnapshot) -> Unit>()
+
+    override val snapshot: PlayerSnapshot get() = snapshotState
+
+    override fun addListener(listener: (PlayerSnapshot) -> Unit) {
+        if (listener !in listeners) listeners += listener
+    }
+
+    override fun removeListener(listener: (PlayerSnapshot) -> Unit) {
+        listeners -= listener
+    }
+
+    override fun setSurfaceView(view: SurfaceView?) {
+        surfaceView = view
+        val exo = player ?: return
+        if (view != null) {
+            exo.setVideoSurfaceView(view)
+        } else {
+            exo.clearVideoSurface()
+        }
+    }
+
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        val exo = ExoPlayer.Builder(appContext).build()
+        val attributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        exo.setAudioAttributes(attributes, true)
+        exo.setHandleAudioBecomingNoisy(true)
+        exo.addListener(playerListener)
+        surfaceView?.let { exo.setVideoSurfaceView(it) }
+        player = exo
+        return exo
+    }
+
+    private fun update(transform: (PlayerSnapshot) -> PlayerSnapshot) {
+        val next = transform(snapshotState)
+        if (next == snapshotState) return
+        snapshotState = next
+        notifyListeners()
+    }
+
+    private fun notifyListeners() {
+        val current = snapshotState
+        for (listener in listeners.toList()) listener(current)
+    }
+
+    override fun play(queue: List<VideoItem>, startIndex: Int, speed: Float) {
+        if (queue.isEmpty()) {
+            stop()
+            return
+        }
+        val exo = ensurePlayer()
+        val index = PlaybackQueue.clampIndex(startIndex, queue.size)
+        val video = queue[index]
+        val sanitized = PlaybackSpeed.sanitize(speed)
+        val repeatMode = snapshotState.repeatMode
+        snapshotState = PlayerSnapshot(
+            queue = queue,
+            index = index,
+            isPlaying = true,
+            phase = PlaybackPhase.BUFFERING,
+            durationMs = video.durationMs,
+            speed = sanitized,
+            repeatMode = repeatMode,
+            videoAspect = video.aspectRatio,
+            error = null,
+        )
+        exo.setMediaItems(queue.map(::toMediaItem), index, 0L)
+        exo.setPlaybackSpeed(sanitized)
+        exo.repeatMode = repeatMode.toPlayerMode()
+        exo.prepare()
+        exo.playWhenReady = true
+        notifyListeners()
+    }
+
+    override fun togglePlayPause() {
+        val exo = player ?: return
+        if (snapshotState.phase == PlaybackPhase.ENDED) {
+            // 播完后再次点播放：从头重播当前视频
+            exo.seekTo(0L)
+            exo.playWhenReady = true
+        } else {
+            exo.playWhenReady = !exo.playWhenReady
+        }
+    }
+
+    override fun pause() {
+        player?.playWhenReady = false
+    }
+
+    override fun stop() {
+        val exo = player
+        exo?.stop()
+        exo?.clearMediaItems()
+        val reset = PlayerSnapshot(speed = snapshotState.speed, repeatMode = snapshotState.repeatMode)
+        if (reset != snapshotState) {
+            snapshotState = reset
+            notifyListeners()
+        }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val exo = player ?: return
+        val duration = effectiveDuration()
+        val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        exo.seekTo(target)
+    }
+
+    override fun seekBy(deltaMs: Long) {
+        val exo = player ?: return
+        seekTo(exo.currentPosition + deltaMs)
+    }
+
+    override fun jumpTo(index: Int) {
+        val exo = player ?: return
+        val queue = snapshotState.queue
+        if (queue.isEmpty()) return
+        val target = PlaybackQueue.clampIndex(index, queue.size)
+        if (target == snapshotState.index && snapshotState.phase != PlaybackPhase.IDLE) {
+            // 已在当前视频：从头重播
+            exo.seekTo(0L)
+            exo.playWhenReady = true
+            return
+        }
+        val video = queue[target]
+        // 先让内核切换，再更新快照通知外部（监听方可能在回调里 seekTo 续播位置）
+        exo.seekTo(target, 0L)
+        exo.playWhenReady = true
+        update {
+            it.copy(
+                index = target,
+                durationMs = video.durationMs,
+                videoAspect = video.aspectRatio,
+                phase = PlaybackPhase.BUFFERING,
+                isPlaying = true,
+                error = null,
+            )
+        }
+    }
+
+    override fun next() {
+        val exo = player ?: return
+        val state = snapshotState
+        if (state.queue.isEmpty()) return
+        val target = PlaybackQueue.manualNextIndex(state.index, state.queue.size, state.repeatMode) ?: return
+        if (target == state.index) {
+            exo.seekTo(0L)
+            exo.playWhenReady = true
+            update { it.copy(error = null) }
+        } else {
+            jumpTo(target)
+        }
+    }
+
+    override fun previous() {
+        val exo = player ?: return
+        val state = snapshotState
+        if (state.queue.isEmpty()) return
+        // 播放超过 3 秒：先回到当前视频开头（常见播放器习惯）
+        if (exo.currentPosition > PREVIOUS_RESTART_THRESHOLD_MS) {
+            exo.seekTo(0L)
+            return
+        }
+        val target = PlaybackQueue.manualPreviousIndex(state.index, state.queue.size, state.repeatMode)
+        if (target == state.index) {
+            exo.seekTo(0L)
+        } else {
+            jumpTo(target)
+        }
+    }
+
+    override fun setSpeed(speed: Float) {
+        val sanitized = PlaybackSpeed.sanitize(speed)
+        player?.setPlaybackSpeed(sanitized)
+        update { it.copy(speed = sanitized) }
+    }
+
+    override fun setRepeatMode(mode: RepeatMode) {
+        player?.repeatMode = mode.toPlayerMode()
+        update { it.copy(repeatMode = mode) }
+    }
+
+    override fun currentPositionMs(): Long {
+        val exo = player ?: return 0L
+        val position = exo.currentPosition.coerceAtLeast(0L)
+        val duration = effectiveDuration()
+        return if (duration > 0L) position.coerceAtMost(duration) else position
+    }
+
+    override fun release() {
+        player?.removeListener(playerListener)
+        player?.release()
+        player = null
+        listeners.clear()
+        snapshotState = PlayerSnapshot()
+    }
+
+    private fun effectiveDuration(): Long {
+        val live = player?.duration ?: C.TIME_UNSET
+        return if (live > 0L && live != C.TIME_UNSET) live else snapshotState.durationMs
+    }
+
+    private fun toMediaItem(video: VideoItem): MediaItem = MediaItem.Builder()
+        .setUri(video.contentUri)
+        .setMediaId(video.id.toString())
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(video.displayTitle).build())
+        .build()
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val phase = when (playbackState) {
+                Player.STATE_BUFFERING -> PlaybackPhase.BUFFERING
+                Player.STATE_READY -> PlaybackPhase.READY
+                Player.STATE_ENDED -> PlaybackPhase.ENDED
+                else -> PlaybackPhase.IDLE
+            }
+            val live = player?.duration?.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+            update { state ->
+                if (!state.hasQueue) {
+                    state
+                } else {
+                    state.copy(
+                        phase = phase,
+                        durationMs = if (live > 0L) live else state.durationMs,
+                    )
+                }
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            update { it.copy(speed = PlaybackSpeed.sanitize(playbackParameters.speed)) }
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                val aspect = videoSize.width.toFloat() / videoSize.height.toFloat()
+                update { it.copy(videoAspect = aspect) }
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val id = mediaItem?.mediaId?.toLongOrNull() ?: return
+            update { state ->
+                val index = state.queue.indexOfFirst { it.id == id }
+                if (index < 0 || index == state.index) return@update state
+                val video = state.queue[index]
+                state.copy(
+                    index = index,
+                    durationMs = video.durationMs,
+                    videoAspect = video.aspectRatio,
+                    phase = PlaybackPhase.BUFFERING,
+                    isPlaying = true,
+                    error = null,
+                )
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            val index = newPosition.mediaItemIndex
+            update { state ->
+                if (index < 0 || index >= state.queue.size || index == state.index) return@update state
+                val video = state.queue[index]
+                state.copy(
+                    index = index,
+                    durationMs = video.durationMs,
+                    videoAspect = video.aspectRatio,
+                    error = null,
+                )
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            update { it.copy(error = ERROR_PLAYBACK, isPlaying = false) }
+        }
+    }
+
+    companion object {
+        const val ERROR_PLAYBACK = "无法播放该视频"
+
+        /** “上一首”先重播当前视频的位置阈值。 */
+        const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
+    }
+}
+
+private fun RepeatMode.toPlayerMode(): Int = when (this) {
+    RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+    RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+    RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+}
