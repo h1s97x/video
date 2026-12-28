@@ -4,25 +4,43 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.activity.viewModels
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.zenkit.video.ui.VideoApp
+import com.zenkit.video.ui.VideoViewModel
 
 class MainActivity : ComponentActivity() {
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        setContent {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(text = "视频")
-                }
+    private val viewModel: VideoViewModel by viewModels {
+        val container = (application as VideoApplication).container
+        viewModelFactory {
+            initializer {
+                VideoViewModel(
+                    repository = container.videoSource,
+                    preferences = container.preferences,
+                    player = container.player,
+                )
             }
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val container = (application as VideoApplication).container
+        setContent {
+            VideoApp(
+                viewModel = viewModel,
+                thumbnailLoader = container.thumbnailLoader,
+                surfaceHost = container.player,
+            )
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 退到后台（或切到其他应用）时暂停播放并保存进度
+        viewModel.onAppBackgrounded()
     }
 }

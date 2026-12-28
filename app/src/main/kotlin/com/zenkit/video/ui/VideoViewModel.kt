@@ -335,6 +335,9 @@ class VideoViewModel(
         externalPickerOpen = true
     }
 
+    /** 当前播放位置（毫秒），供播放界面定时刷新进度与字幕。 */
+    fun currentPositionMs(): Long = player.currentPositionMs().coerceAtLeast(0L)
+
     /** 提示条已展示后清除错误文案。 */
     fun consumeError() {
         _state.update { it.copy(error = null) }
@@ -403,8 +406,8 @@ class VideoViewModel(
         val prev = _state.value.player
         val sameAsPrev = prev?.currentVideo?.id == video.id
         val isNewVideo = video.id != appliedVideoId
-        var resumeFromMs = if (sameAsPrev) prev?.resumeFromMs ?: 0L else 0L
-        var subtitle = if (sameAsPrev) prev?.subtitle ?: SubtitleState() else SubtitleState()
+        var resumeFromMs = if (sameAsPrev) prev.resumeFromMs else 0L
+        var subtitle = if (sameAsPrev) prev.subtitle else SubtitleState()
 
         if (isNewVideo) {
             appliedVideoId = video.id

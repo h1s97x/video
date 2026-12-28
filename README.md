@@ -2,13 +2,18 @@
 
 面向国内使用习惯的 Android 原生本地视频播放器，全简体中文界面，纯本地运行：不申请网络权限、无账号、无云同步、无广告、无统计，是 ZenKit 中文化工具套件的一员。
 
-> 当前状态：**工程初始化中**，功能与验证结果随各功能提交持续补充。
+> 当前状态：**MVP 已完成**（1.0.0）。单元测试与 debug 构建通过；界面交互与实际播放尚未在真机 / 模拟器上实测，未验证项与降级项见 `TODO.md`。
 
-## 功能（规划，对标 ColorOS 17 系统视频播放器）
+## 功能
 
-- MediaStore 扫描本地视频（缩略图、按日期 / 目录分组）、列表与搜索、最近播放
-- Media3 ExoPlayer 播放：进度拖动、倍速 0.5×–2×、横竖屏、手势调节亮度 / 音量 / 进度、SRT 字幕
-- 播放队列与自动连播、记住播放位置
+- 视频库：MediaStore 扫描本地视频（缩略图 + 时长角标），按日期分组（全部）、按目录聚合（目录，常见目录显示中文名）、目录详情、搜索（空格分隔多关键词）、最近播放（带观看进度）
+- 播放器：Media3 ExoPlayer 播放，进度条拖动、倍速 0.5× / 0.75× / 1.0× / 1.25× / 1.5× / 2.0×、循环模式（顺序播放 / 列表循环 / 单曲循环）、横竖屏切换、播放队列面板
+- 手势：单击显隐控制层；双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停；横滑调进度（满宽为时长一半，限 15–300 秒）；左半屏竖滑调亮度、右半屏竖滑调音量
+- 字幕：自动匹配视频同名的 `.srt`（含 `movie.zh.srt` 等语言后缀），也可在播放器内通过系统文件选择器手动选择；支持 UTF-8 / UTF-16 BOM / GBK 解码，可开关与更换
+- 续播与历史：播放位置每秒节流落盘，退出或切后台时保存；再次打开从上次位置继续（不足 3 秒从头播，距结尾 5 秒内视为已看完），提供“从头播放”按钮
+- 播放队列：从当前列表（全部 / 目录 / 搜索 / 最近）生成队列，自动连播，队列面板可点击任意一项切换
+- 权限：按系统版本申请（Android 13+ 视频权限、Android 14+ 兼容“仅选择的视频”部分授权、旧版存储权限），被拒后可跳转系统设置
+- 隐私：不申请网络权限、无账号、无广告、无统计，所有数据仅在本机读取与保存
 
 ## 技术栈
 
@@ -42,12 +47,17 @@ app/src/main/kotlin/com/zenkit/video/
   playback/               播放内核：
                           VideoPlayer / PlayerSnapshot / VideoSurfaceHost（内核接口与快照）、
                           ExoPlayerVideoPlayer（Media3 ExoPlayer 封装：队列自动连播、循环模式、倍速、音频焦点）
-  ui/                     界面状态与基础组件：
-                          VideoUiState（页签、目录详情、最近播放、播放器路由与字幕状态）、
-                          VideoViewModel（扫描 / 搜索 / 队列 / 续播 / 字幕 / 历史落盘的状态管理，构造参数可注入以便 JVM 单测）、
+  ui/                     界面：
+                          VideoUiState / VideoViewModel（页签、目录详情、最近播放、播放器路由与字幕状态；
+                          扫描 / 搜索 / 队列 / 续播 / 字幕 / 历史落盘的状态管理，构造参数可注入以便 JVM 单测）、
+                          VideoApp（主题 + 缩略图加载器注入 + 权限闸门 + 视频库 + 全屏播放器浮层 + 返回键与提示条）、
+                          PermissionScreen（无权限引导）、VideoLibraryScreen（全部 / 目录 / 最近 / 搜索 / 目录详情）、
+                          PlayerScreen（自绘控制层的全屏播放器：SurfaceView 自适应、手势与 HUD、字幕叠加、
+                          进度条、倍速 / 队列 / 字幕底部面板、续播提示、错误重试、横竖屏切换）、
                           ui/theme/（VideoTheme 调色板与排版，VideoMotion 动效令牌）、
                           ui/components/（自绘图标 VideoIcons、按压回弹与触感 Interactions、缩略图 VideoThumbnail、
                           VideoBadge / WatchProgressBar / EmptyState / FilterPill / RoundIconButton / DayHeader 等通用组件）
+  MainActivity.kt         单 Activity 入口（edge-to-edge，退后台暂停并保存进度）
   VideoApplication.kt     持有 AppContainer
 ```
 
