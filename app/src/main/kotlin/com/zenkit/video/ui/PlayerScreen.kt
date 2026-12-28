@@ -1219,7 +1219,7 @@ private fun SubtitleSheet(
             }
             else -> {
                 Text(
-                    text = "当前视频没有字幕。可以把同名的 .srt 字幕文件放在视频所在目录，或手动选择字幕文件。",
+                    text = "当前视频没有字幕。可以把同名的 .srt / .vtt / .ass 字幕文件放在视频所在目录，或手动选择字幕文件。",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.muted,
                     modifier = Modifier
@@ -1248,7 +1248,7 @@ private fun SubtitleSheet(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (subtitle.hasTrack) "更换字幕文件" else "选择字幕文件（.srt）",
+                text = if (subtitle.hasTrack) "更换字幕文件" else "选择字幕文件（SRT / VTT / ASS）",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = palette.onAccent,
             )

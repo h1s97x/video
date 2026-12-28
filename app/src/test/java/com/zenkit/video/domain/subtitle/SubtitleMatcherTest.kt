@@ -34,6 +34,12 @@ class SubtitleMatcherTest {
         assertTrue(SubtitleMatcher.matches("movie.mp4", "movie-en.srt"))
         assertTrue(SubtitleMatcher.matches("movie.mp4", "movie.简体.srt"))
         assertTrue(SubtitleMatcher.matches("电影.mp4", "电影.中英.srt"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "movie.vtt"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "movie.zh.vtt"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "movie.ass"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "movie.chs.ass"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "movie.ssa"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "MOVIE.ASS"))
     }
 
     @Test
@@ -46,6 +52,9 @@ class SubtitleMatcherTest {
         assertFalse(SubtitleMatcher.matches("movie.mp4", "movie..srt"))
         assertFalse(SubtitleMatcher.matches("", "movie.srt"))
         assertFalse(SubtitleMatcher.matches("movie.mp4", ""))
+        assertFalse(SubtitleMatcher.matches("movie.mp4", "movie.txt"))
+        assertFalse(SubtitleMatcher.matches("movie.mp4", "movie.mp4"))
+        assertFalse(SubtitleMatcher.matches("movie.mp4", "movie.zh.sub"))
     }
 
     @Test

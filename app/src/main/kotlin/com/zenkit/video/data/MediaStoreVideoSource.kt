@@ -9,6 +9,7 @@ import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoRepository
 import com.zenkit.video.domain.subtitle.SubtitleDecoder
 import com.zenkit.video.domain.subtitle.SubtitleFile
+import com.zenkit.video.domain.subtitle.SubtitleFormat
 import com.zenkit.video.domain.subtitle.SubtitleMatcher
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -17,7 +18,7 @@ import java.io.InputStream
 /**
  * 基于 MediaStore.Video 的本地视频数据源。
  * - 视频列表：一次查询全部视频，按 `date_added DESC, _id DESC` 排序
- * - 外挂字幕：在 MediaStore.Files 里找同目录前缀相同的 `.srt`（同名与语言后缀），再用 [SubtitleMatcher] 过滤
+ * - 外挂字幕：在 MediaStore.Files 里找前缀相同的 `.srt` / `.vtt` / `.ass` / `.ssa`（同名与语言后缀），再用 [SubtitleMatcher] 过滤
  * - 字幕文本：content URI 读流（限 2 MB）后交给 [SubtitleDecoder]
  * 所有查询都吞掉 SecurityException / IllegalArgumentException，返回空结果而不是崩溃。
  */
@@ -124,8 +125,10 @@ class MediaStoreVideoSource(
         val base = SubtitleMatcher.baseName(video.displayName)
         if (base.isEmpty()) return emptyList()
         val prefix = escapeLike(base) + "%"
-        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? ESCAPE '\\'"
-        val args = arrayOf(SUBTITLE_MEDIA_TYPE.toString(), "$prefix.srt")
+        val extensions = SubtitleFormat.EXTENSIONS.toList()
+        val nameClause = extensions.joinToString(" OR ") { "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? ESCAPE '\\'" }
+        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? AND ($nameClause)"
+        val args = arrayOf(SUBTITLE_MEDIA_TYPE.toString()) + extensions.map { "$prefix.$it" }
         val collection = MediaStore.Files.getContentUri(VOLUME_EXTERNAL)
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,

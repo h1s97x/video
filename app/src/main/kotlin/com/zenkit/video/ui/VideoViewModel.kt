@@ -12,7 +12,7 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.ResumePolicy
-import com.zenkit.video.domain.subtitle.SrtParser
+import com.zenkit.video.domain.subtitle.SubtitleParser
 import com.zenkit.video.domain.subtitle.SubtitleCue
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
@@ -268,7 +268,7 @@ class VideoViewModel(
                 _state.update { it.copy(error = ERROR_SUBTITLE_DECODE) }
                 return@launch
             }
-            val cues = runCatching { SrtParser.parse(text) }.getOrDefault(emptyList())
+            val cues = runCatching { SubtitleParser.parse(text, displayName) }.getOrDefault(emptyList())
             if (cues.isEmpty()) {
                 setSubtitleState(SubtitleState())
                 _state.update { it.copy(error = ERROR_SUBTITLE_EMPTY) }
@@ -287,7 +287,7 @@ class VideoViewModel(
                 withContext(io) {
                     for (file in repository.findSidecarSubtitles(video)) {
                         val text = repository.loadSubtitleText(file.uri) ?: continue
-                        val cues = SrtParser.parse(text)
+                        val cues = SubtitleParser.parse(text, file.displayName)
                         if (cues.isNotEmpty()) return@withContext AutoSubtitle(file.displayName, cues)
                     }
                     null
@@ -453,7 +453,7 @@ class VideoViewModel(
     companion object {
         const val ERROR_LOAD_VIDEOS = "读取视频失败，请稍后重试"
         const val ERROR_SUBTITLE_DECODE = "无法读取字幕文件或无法识别字幕编码（支持 UTF-8 / GBK）"
-        const val ERROR_SUBTITLE_EMPTY = "未在文件中识别到 SRT 字幕内容"
+        const val ERROR_SUBTITLE_EMPTY = "未在文件中识别到字幕内容（支持 SRT / VTT / ASS）"
 
         /** 播放位置每变化至少 1 秒才写一次历史。 */
         const val PERSIST_STEP_MS = 1_000L

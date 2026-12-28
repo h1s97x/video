@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- 外挂字幕格式扩展：新增 `SubtitleFormat` / `SubtitleParser` 统一入口，按扩展名与内容自动识别 SRT、WebVTT、ASS / SSA，并在扩展名与内容不符时回退尝试其余解析器；新增 `VttParser`（跳过 `WEBVTT` 头与 `NOTE` / `STYLE` / `REGION` 块，剥离 `<v>` / `<c>` / 时间戳等内联标签并还原常见实体）与 `AssParser`（只解析 `[Events]` 段的 `Dialogue:`，支持自定义 `Format` 列顺序、厘秒时间、`\N` / `\n` / `\h` 转义，去掉 `{...}` 覆盖标签，跳过 `Comment:`）；`SubtitleMatcher` 限定支持的扩展名并支持 `.vtt` / `.ass` / `.ssa` 语言后缀；`MediaStoreVideoSource.findSidecarSubtitles` 同时查询 srt / vtt / ass / ssa；播放器字幕面板文案与错误提示同步。
+
 ### Changed
 
 - 应用图标由占位图标替换为 ZenKit v2 统一图标（`zenkit-app-icons-v2` 的 `video`，莓果紫 `#A94BD9`）：`mipmap-xxxhdpi/ic_launcher_foreground.png` 与 `ic_launcher_background.png`（432×432）直接取自资产包作为自适应前景 / 背景层，`mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用 `@mipmap` 图层；由 `video.png`（1024×1024）缩放生成 mdpi–xxxhdpi（48 / 72 / 96 / 144 / 192 px）的 `ic_launcher.png` 与 `ic_launcher_round.png` 传统兜底；README / TODO 同步。

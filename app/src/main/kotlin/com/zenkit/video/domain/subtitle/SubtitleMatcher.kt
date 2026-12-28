@@ -1,8 +1,8 @@
 package com.zenkit.video.domain.subtitle
 
 /**
- * 同名外挂字幕的匹配规则：视频 `movie.mp4` 可匹配 `movie.srt`，
- * 也兼容 `movie.zh.srt`、`movie_chs.srt`、`movie.en.srt` 这类带语言后缀的字幕。
+ * 同名外挂字幕的匹配规则：视频 `movie.mp4` 可匹配 `movie.srt` / `movie.vtt` / `movie.ass` / `movie.ssa`，
+ * 也兼容 `movie.zh.srt`、`movie_chs.ass`、`movie.en.vtt` 这类带语言后缀的字幕。
  */
 object SubtitleMatcher {
     private val LANGUAGE_TAGS = setOf(
@@ -22,8 +22,9 @@ object SubtitleMatcher {
         return base.trim().lowercase()
     }
 
-    /** 字幕文件名是否对应这个视频。 */
+    /** 字幕文件名是否对应这个视频（要求是支持的字幕扩展名：srt / vtt / ass / ssa）。 */
     fun matches(videoDisplayName: String, subtitleFileName: String): Boolean {
+        if (SubtitleFormat.fromFileName(subtitleFileName) == null) return false
         val video = baseName(videoDisplayName)
         val subtitle = baseName(subtitleFileName)
         if (video.isEmpty() || subtitle.isEmpty()) return false

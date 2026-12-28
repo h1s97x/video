@@ -9,7 +9,7 @@
 - 视频库：MediaStore 扫描本地视频（缩略图 + 时长角标），按日期分组（全部）、按目录聚合（目录，常见目录显示中文名）、目录详情、搜索（空格分隔多关键词）、最近播放（带观看进度）
 - 播放器：Media3 ExoPlayer 播放，进度条拖动、倍速 0.5× / 0.75× / 1.0× / 1.25× / 1.5× / 2.0×、循环模式（顺序播放 / 列表循环 / 单曲循环）、横竖屏切换、播放队列面板
 - 手势：单击显隐控制层；双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停；横滑调进度（满宽为时长一半，限 15–300 秒）；左半屏竖滑调亮度、右半屏竖滑调音量
-- 字幕：自动匹配视频同名的 `.srt`（含 `movie.zh.srt` 等语言后缀），也可在播放器内通过系统文件选择器手动选择；支持 UTF-8 / UTF-16 BOM / GBK 解码，可开关与更换
+- 字幕：支持外挂 SRT、WebVTT（`.vtt`）、ASS / SSA（文本与时间，忽略样式与位置）；自动匹配视频同名的 `.srt` / `.vtt` / `.ass` / `.ssa`（含 `movie.zh.srt`、`movie.chs.ass` 等语言后缀），也可在播放器内通过系统文件选择器手动选择（按扩展名与内容自动识别格式）；支持 UTF-8 / UTF-16 BOM / GBK 解码，可开关与更换
 - 续播与历史：播放位置每秒节流落盘，退出或切后台时保存；再次打开从上次位置继续（不足 3 秒从头播，距结尾 5 秒内视为已看完），提供“从头播放”按钮
 - 播放队列：从当前列表（全部 / 目录 / 搜索 / 最近）生成队列，自动连播，队列面板可点击任意一项切换
 - 权限：按系统版本申请（Android 13+ 视频权限、Android 14+ 兼容“仅选择的视频”部分授权、旧版存储权限），被拒后可跳转系统设置
@@ -36,13 +36,14 @@ app/src/main/kotlin/com/zenkit/video/
                           HistoryEntry / ResumePolicy / PlaybackHistory（播放历史与断点续播）、
                           HistoryCodec（历史文本快照编解码）、PlaybackSpeed / RepeatMode / PlaybackQueue（倍速、循环模式、队列上一首 / 下一首）
   domain/subtitle/        字幕（纯 Kotlin）：
-                          SubtitleCue / SubtitleFile（字幕模型）、SrtParser（SRT 解析）、SubtitleTrack（按时间查找当前字幕）、
-                          SubtitleDecoder（UTF-8 / UTF-16 BOM / GBK 解码）、SubtitleMatcher（同名外挂字幕匹配）
+                          SubtitleCue / SubtitleFile（字幕模型）、SubtitleParser / SubtitleFormat（按扩展名与内容识别 SRT / WebVTT / ASS，带格式回退）、
+                          SrtParser / VttParser / AssParser（SRT、WebVTT、ASS / SSA 文本与时间解析）、SubtitleTrack（按时间查找当前字幕）、
+                          SubtitleDecoder（UTF-8 / UTF-16 BOM / GBK 解码）、SubtitleMatcher（同名外挂字幕匹配，限定支持的字幕扩展名）
   domain/gesture/         GestureMath（播放器单击分区、双击快进快退、横滑进度、竖滑亮度 / 音量换算）
   domain/VideoPreferences.kt  持久化偏好接口（历史与倍速）
   domain/VideoRepository.kt   本地视频数据来源接口（扫描、同名字幕、字幕文本）
   data/                   Android 实现：
-                          MediaStoreVideoSource（MediaStore.Video 扫描、外挂 .srt 查询、字幕读取）、
+                          MediaStoreVideoSource（MediaStore.Video 扫描、外挂字幕查询 srt / vtt / ass / ssa、字幕读取）、
                           VideoThumbnailLoader（视频缩略图 LruCache）、
                           SharedPrefsVideoPreferences（播放历史与倍速持久化）、AppContainer（手动依赖注入）
   playback/               播放内核：

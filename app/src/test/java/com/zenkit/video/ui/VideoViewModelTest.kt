@@ -902,6 +902,47 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun manualSubtitleLoadsVttAndAss() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf(
+            "content://doc/vtt" to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v 说话人>VTT 字幕",
+            "content://doc/ass" to "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,{\\pos(1,2)}ASS 字幕",
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.loadSubtitleFromUri("content://doc/vtt", "我的字幕.vtt")
+        val vtt = env.vm.state.value.player?.subtitle
+        assertNotNull(vtt)
+        assertTrue(vtt.hasTrack)
+        assertEquals(listOf("VTT 字幕"), vtt.cues.single().lines)
+        assertEquals("我的字幕.vtt", vtt.fileName)
+
+        env.vm.loadSubtitleFromUri("content://doc/ass", "我的字幕.ass")
+        val ass = env.vm.state.value.player?.subtitle
+        assertNotNull(ass)
+        assertTrue(ass.hasTrack)
+        assertEquals(3_000L, ass.cues.single().startMs)
+        assertEquals(listOf("ASS 字幕"), ass.cues.single().lines)
+        assertEquals("我的字幕.ass", ass.fileName)
+    }
+
+    @Test
+    fun autoSubtitleMatchesVttSidecar() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.vtt", "Movies/", "content://sub/vtt")))
+        env.repo.subtitleTexts = mapOf("content://sub/vtt" to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n自动 VTT")
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        val subtitle = env.vm.state.value.player?.subtitle
+        assertNotNull(subtitle)
+        assertTrue(subtitle.hasTrack)
+        assertEquals("视频1.vtt", subtitle.fileName)
+        assertTrue(subtitle.autoDetected)
+        assertEquals(listOf("自动 VTT"), subtitle.cues.single().lines)
+    }
+
+    @Test
     fun manualSubtitleDecodeFailureShowsError() {
         val env = newEnv(videos = listOf(sampleVideo(1)))
         env.repo.subtitleTexts = mapOf("content://doc/1" to null)
