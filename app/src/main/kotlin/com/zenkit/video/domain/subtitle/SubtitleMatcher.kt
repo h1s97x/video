@@ -1,0 +1,43 @@
+package com.zenkit.video.domain.subtitle
+
+/**
+ * 同名外挂字幕的匹配规则：视频 `movie.mp4` 可匹配 `movie.srt`，
+ * 也兼容 `movie.zh.srt`、`movie_chs.srt`、`movie.en.srt` 这类带语言后缀的字幕。
+ */
+object SubtitleMatcher {
+    private val LANGUAGE_TAGS = setOf(
+        "zh", "chs", "cht", "chi", "zho", "cn", "sc", "tc", "gb", "big5",
+        "en", "eng", "ja", "jpn", "jp", "ko", "kor", "kr",
+        "default", "简体", "繁体", "中文", "中英", "双语",
+    )
+
+    /** 视频对应的同名 `.srt` 文件名：`movie.mp4` → `movie.srt`。 */
+    fun sidecarName(videoDisplayName: String): String = baseName(videoDisplayName) + ".srt"
+
+    /** 去掉目录、扩展名并转小写后的基础名。 */
+    fun baseName(fileName: String): String {
+        val name = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        return base.trim().lowercase()
+    }
+
+    /** 字幕文件名是否对应这个视频。 */
+    fun matches(videoDisplayName: String, subtitleFileName: String): Boolean {
+        val video = baseName(videoDisplayName)
+        val subtitle = baseName(subtitleFileName)
+        if (video.isEmpty() || subtitle.isEmpty()) return false
+        if (video == subtitle) return true
+        if (!subtitle.startsWith(video)) return false
+        val separator = subtitle[video.length]
+        if (separator != '.' && separator != '_' && separator != '-' && separator != ' ') return false
+        val rest = subtitle.substring(video.length + 1)
+            .split('.', '_', '-', ' ')
+            .filter { it.isNotEmpty() }
+        return rest.isNotEmpty() && rest.all { it in LANGUAGE_TAGS }
+    }
+
+    /** 从候选字幕文件中挑出第一个匹配项。 */
+    fun findMatch(videoDisplayName: String, candidateFileNames: List<String>): String? =
+        candidateFileNames.firstOrNull { matches(videoDisplayName, it) }
+}

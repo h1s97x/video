@@ -29,6 +29,10 @@ app/src/main/kotlin/com/zenkit/video/
   domain/playback/        播放规则（纯 Kotlin）：
                           HistoryEntry / ResumePolicy / PlaybackHistory（播放历史与断点续播）、
                           HistoryCodec（历史文本快照编解码）、PlaybackSpeed / RepeatMode / PlaybackQueue（倍速、循环模式、队列上一首 / 下一首）
+  domain/subtitle/        字幕（纯 Kotlin）：
+                          SubtitleCue / SubtitleFile（字幕模型）、SrtParser（SRT 解析）、SubtitleTrack（按时间查找当前字幕）、
+                          SubtitleDecoder（UTF-8 / UTF-16 BOM / GBK 解码）、SubtitleMatcher（同名外挂字幕匹配）
+  domain/gesture/         GestureMath（播放器单击分区、双击快进快退、横滑进度、竖滑亮度 / 音量换算）
   domain/VideoPreferences.kt  持久化偏好接口（历史与倍速）
 ```
 

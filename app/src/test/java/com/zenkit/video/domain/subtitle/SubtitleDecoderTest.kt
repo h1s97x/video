@@ -1,0 +1,57 @@
+package com.zenkit.video.domain.subtitle
+
+import java.nio.charset.Charset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SubtitleDecoderTest {
+
+    private val sample = "1\n00:00:01,000 --> 00:00:02,000\n中文字幕测试"
+
+    @Test
+    fun decodesPlainUtf8() {
+        assertEquals(sample, SubtitleDecoder.decode(sample.toByteArray(Charsets.UTF_8)))
+    }
+
+    @Test
+    fun stripsUtf8Bom() {
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + sample.toByteArray(Charsets.UTF_8)
+        val decoded = SubtitleDecoder.decode(bytes)
+        assertEquals(sample, decoded)
+    }
+
+    @Test
+    fun decodesUtf16WithBom() {
+        val le = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + sample.toByteArray(Charsets.UTF_16LE)
+        val be = byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + sample.toByteArray(Charsets.UTF_16BE)
+        assertEquals(sample, SubtitleDecoder.decode(le))
+        assertEquals(sample, SubtitleDecoder.decode(be))
+    }
+
+    @Test
+    fun fallsBackToGbkWhenNotValidUtf8() {
+        val gbk = Charset.forName("GBK")
+        val bytes = sample.toByteArray(gbk)
+        // 确认这批字节确实不是合法 UTF-8（否则测不到回退分支）
+        var validUtf8 = true
+        try {
+            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes))
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            validUtf8 = false
+        }
+        assertTrue(!validUtf8)
+        assertEquals(sample, SubtitleDecoder.decode(bytes))
+    }
+
+    @Test
+    fun returnsNullForEmptyOversizedOrUndecodable() {
+        assertNull(SubtitleDecoder.decode(ByteArray(0)))
+        assertNull(SubtitleDecoder.decode(ByteArray(2 * 1024 * 1024 + 1) { 'a'.code.toByte() }))
+        assertNotNull(SubtitleDecoder.decode("plain ascii".toByteArray()))
+        // 0xC3 单独出现：UTF-8 截断、GBK 尾字节缺失，两种严格解码都失败
+        assertNull(SubtitleDecoder.decode(byteArrayOf(0xC3.toByte())))
+    }
+}

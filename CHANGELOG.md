@@ -12,4 +12,5 @@ The format is based on Keep a Changelog.
 - 中文文档骨架：`README.md`、`CHANGELOG.md`、`TODO.md`。
 - 纯 Kotlin 领域层基础（`domain/`，无 Android 依赖）：`VideoItem` / `VideoTitles`（标题去扩展名与占位）、`VideoFormatter`（时长、大小、清晰度档位、进度、日期、路径）、`VideoFolderLabels`（相机 / 截图 / 录屏 / 微信等中文目录名）、`VideoTimeline`（按本地日期分组，今天 / 昨天 / 日期标题与星期）、`VideoFolderGrouper`（按 bucket 聚合目录，统计数量 / 大小 / 总时长，封面取最新）、`VideoSearch`（空格分隔多关键词 AND，匹配标题 / 文件名 / 目录 / 路径）、`PermissionPolicy`（Android 13+、Android 14+ 部分访问、旧版存储权限）。
 - 播放领域规则（`domain/playback/`）：`HistoryEntry` / `ResumePolicy`（断点续播：不足 3 秒不续播、距结尾 5 秒内视为已看完、进度百分比夹紧）、`PlaybackHistory`（最近播放置顶去重、最多 30 条）、`HistoryCodec`（带版本号 `video-history-v1` 的纯文本快照编解码，标题转义、坏行跳过、重复 id 去重）、`PlaybackSpeed`（0.5× / 0.75× / 1.0× / 1.25× / 1.5× / 2.0× 循环档位，非法值吸附最近档）、`RepeatMode`（顺序播放 / 列表循环 / 单曲循环）、`PlaybackQueue`（上一首 / 下一首 / 自动连播目标下标）；以及偏好存储接口 `VideoPreferences`。
-- 单元测试 61 个（10 个测试类：6 个 domain + 4 个 domain/playback + 夹具）。
+- 字幕与手势领域规则（`domain/subtitle/`、`domain/gesture/`）：`SrtParser`（兼容 `,` / `.` 毫秒、`MM:SS` 短时间、BOM、CRLF，去掉 `<i>`、`{\an8}` 等标记，跳过时间倒挂或空文本块）、`SubtitleTrack`（二分查找当前字幕，左闭右开）、`SubtitleDecoder`（BOM 优先，其次 UTF-8 严格解码，失败回退 GBK，2 MB 上限）、`SubtitleMatcher`（同名 `.srt` 与 `movie.zh.srt` / `movie_chs.srt` 等语言后缀匹配）、`GestureMath`（单击分区、双击 ±10 秒、横滑进度刻度 = 时长一半且 15–300 秒、竖滑亮度 / 音量换算、HUD 文案）。
+- 单元测试 94 个（15 个测试类：6 个 domain + 4 个 domain/playback + 4 个 domain/subtitle + 1 个 domain/gesture + 夹具）。

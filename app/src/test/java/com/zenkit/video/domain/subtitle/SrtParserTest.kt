@@ -1,0 +1,117 @@
+package com.zenkit.video.domain.subtitle
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SrtParserTest {
+
+    @Test
+    fun parsesStandardCues() {
+        val srt = """
+            1
+            00:00:01,000 --> 00:00:03,500
+            你好，世界
+
+            2
+            00:00:04,000 --> 00:00:06,000
+            第一行
+            第二行
+        """.trimIndent()
+        val cues = SrtParser.parse(srt)
+        assertEquals(2, cues.size)
+        assertEquals(1_000L, cues[0].startMs)
+        assertEquals(3_500L, cues[0].endMs)
+        assertEquals(listOf("你好，世界"), cues[0].lines)
+        assertEquals("第一行\n第二行", cues[1].text)
+    }
+
+    @Test
+    fun supportsDotMillisAndShortTimestamp() {
+        val srt = "1\n00:05.5 --> 00:07.25\n短时间\n\n2\n1:02:03,004 --> 1:02:05.5\n长视频"
+        val cues = SrtParser.parse(srt)
+        assertEquals(2, cues.size)
+        assertEquals(5_500L, cues[0].startMs)
+        assertEquals(7_250L, cues[0].endMs)
+        assertEquals(3_723_004L, cues[1].startMs)
+        assertEquals(3_725_500L, cues[1].endMs)
+    }
+
+    @Test
+    fun stripsStyleTagsAndBraces() {
+        val srt = "1\n00:00:01,000 --> 00:00:02,000\n<i>斜体</i>{\\an8}顶部 <font color=\"red\">红</font>"
+        val cue = SrtParser.parse(srt).single()
+        assertEquals(listOf("斜体顶部 红"), cue.lines)
+    }
+
+    @Test
+    fun skipsInvalidBlocks() {
+        val srt = listOf(
+            "1",
+            "not a time --> 00:00:02,000",
+            "坏时间",
+            "",
+            "2",
+            "00:00:05,000 --> 00:00:04,000",
+            "结束早于开始",
+            "",
+            "3",
+            "00:00:06,000 --> 00:00:07,000",
+            "",
+            "4",
+            "00:00:08,000 --> 00:00:09,000",
+            "<i></i>",
+            "{\\an8}",
+            "",
+            "5",
+            "00:00:10,000 --> 00:00:11,000",
+            "有效",
+        ).joinToString("\n")
+        val cues = SrtParser.parse(srt)
+        assertEquals(1, cues.size)
+        assertEquals("有效", cues[0].text)
+    }
+
+    @Test
+    fun handlesBomCrlfAndSortsByStart() {
+        val srt = "\uFEFF1\r\n00:00:10,000 --> 00:00:12,000\r\n后出现\r\n\r\n2\r\n00:00:01,000 --> 00:00:02,000\r\n先出现\r\n"
+        val cues = SrtParser.parse(srt)
+        assertEquals(listOf("先出现", "后出现"), cues.map { it.text })
+    }
+
+    @Test
+    fun toleratesMissingIndexLineAndExtraSpaces() {
+        val srt = "  00:00:01,000  -->  00:00:02,500  \n无序号字幕"
+        val cues = SrtParser.parse(srt)
+        assertEquals(1, cues.size)
+        assertEquals(1_000L, cues[0].startMs)
+        assertEquals(2_500L, cues[0].endMs)
+        assertEquals("无序号字幕", cues[0].text)
+    }
+
+    @Test
+    fun emptyContentYieldsNoCues() {
+        assertTrue(SrtParser.parse("").isEmpty())
+        assertTrue(SrtParser.parse("   \n\n  ").isEmpty())
+    }
+
+    @Test
+    fun parseTimestampVariants() {
+        assertEquals(3_723_004L, SrtParser.parseTimestamp("01:02:03,004"))
+        assertEquals(123_500L, SrtParser.parseTimestamp("02:03,500"))
+        assertEquals(3_600_000L, SrtParser.parseTimestamp("1:00:00.000"))
+        assertEquals(0L, SrtParser.parseTimestamp("00:00:00,000"))
+        assertNull(SrtParser.parseTimestamp(""))
+        assertNull(SrtParser.parseTimestamp("abc"))
+        assertNull(SrtParser.parseTimestamp("00:61:00,000"))
+        assertNull(SrtParser.parseTimestamp("00:00:60,000"))
+    }
+
+    @Test
+    fun parseArrowLineValidatesBothSides() {
+        assertEquals(1_000L to 2_000L, SrtParser.parseArrowLine("00:00:01,000 --> 00:00:02,000 X1:10 Y1:20"))
+        assertNull(SrtParser.parseArrowLine("00:00:01,000"))
+        assertNull(SrtParser.parseArrowLine("00:00:01,000 --> bad"))
+    }
+}
