@@ -34,6 +34,12 @@ app/src/main/kotlin/com/zenkit/video/
                           SubtitleDecoder（UTF-8 / UTF-16 BOM / GBK 解码）、SubtitleMatcher（同名外挂字幕匹配）
   domain/gesture/         GestureMath（播放器单击分区、双击快进快退、横滑进度、竖滑亮度 / 音量换算）
   domain/VideoPreferences.kt  持久化偏好接口（历史与倍速）
+  domain/VideoRepository.kt   本地视频数据来源接口（扫描、同名字幕、字幕文本）
+  data/                   Android 实现：
+                          MediaStoreVideoSource（MediaStore.Video 扫描、外挂 .srt 查询、字幕读取）、
+                          VideoThumbnailLoader（视频缩略图 LruCache）、
+                          SharedPrefsVideoPreferences（播放历史与倍速持久化）、AppContainer（手动依赖注入）
+  VideoApplication.kt     持有 AppContainer
 ```
 
 ## 构建与测试
