@@ -2,19 +2,19 @@
 
 面向国内使用习惯的 Android 原生本地视频播放器，全简体中文界面，纯本地运行：不申请联网权限（无 `INTERNET` 权限，无法访问网络）、无账号、无云同步、无广告、无统计，是 ZenKit 中文化工具套件的一员。
 
-> 当前状态：**MVP 已完成**（1.0.0）。单元测试与 debug 构建通过；已在模拟器（Android 16）上安装启动并验证视频库界面，其余界面交互与实际播放尚未验证，未验证项与降级项见 `TODO.md`。
+> 当前状态：**MVP 已完成**（1.0.0）。单元测试（166 个）与 debug 构建通过；已在模拟器（Android 16）上验证视频库、播放与自动连播、错误覆盖层、SRT 自动字幕、后台播放与通知栏媒体控制、画中画，其余界面交互与手势尚未逐项验证，未验证项与降级项见 `TODO.md`。
 
 ## 功能
 
 - 视频库：MediaStore 扫描本地视频（缩略图 + 时长角标），按日期分组（全部）、按目录聚合（目录，常见目录显示中文名）、目录详情、搜索（空格分隔多关键词）、最近播放（带观看进度）
 - 播放器：Media3 ExoPlayer 播放，进度条拖动、倍速 0.5× / 0.75× / 1.0× / 1.25× / 1.5× / 2.0×、循环模式（顺序播放 / 列表循环 / 单曲循环）、横竖屏切换、播放队列面板
 - 手势：单击显隐控制层；双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停；横滑调进度（满宽为时长一半，限 15–300 秒）；左半屏竖滑调亮度、右半屏竖滑调音量
-- 字幕：支持外挂 SRT、WebVTT（`.vtt`）、ASS / SSA（文本与时间，忽略样式与位置）；自动匹配视频同名的 `.srt` / `.vtt` / `.ass` / `.ssa`（含 `movie.zh.srt`、`movie.chs.ass` 等语言后缀），也可在播放器内通过系统文件选择器手动选择（按扩展名与内容自动识别格式）；支持 UTF-8 / UTF-16 BOM / GBK 解码，可开关与更换
+- 字幕：支持外挂 SRT、WebVTT（`.vtt`）、ASS / SSA（文本与时间，忽略样式与位置）；自动匹配视频同名的 `.srt` / `.vtt` / `.ass` / `.ssa`（含 `movie.zh.srt`、`movie.chs.ass` 等语言后缀），也可在播放器内通过系统文件选择器手动选择（按扩展名与内容自动识别格式）；支持 UTF-8 / UTF-16 BOM / GBK 解码，可开关与更换。Android 11+ 上 `.vtt` / `.ass` / `.ssa` 属于非媒体文件，需在字幕面板开启「所有文件访问权限」后才能自动匹配（`AndroidManifest.xml` 声明了可选的 `MANAGE_EXTERNAL_STORAGE`，仅在用户主动点击时跳转授权），否则请手动选择文件
 - 续播与历史：播放位置每秒节流落盘，退出或切后台时保存；再次打开从上次位置继续（不足 3 秒从头播，距结尾 5 秒内视为已看完），提供“从头播放”按钮
 - 后台播放与通知栏：退出应用或切到其他应用后继续播放（`mediaPlayback` 前台服务），通知栏与系统媒体控件提供上一首 / 播放暂停 / 下一首 / 关闭，点击通知回到播放器；支持锁屏 / 耳机媒体按键（平台 `MediaSession`）
 - 画中画：播放中按 Home 自动进入小窗（Android 12+，Android 12 以下按 Home 主动进入），或点播放器右上角画中画按钮；小窗隐藏控制层与手势、保留字幕，提供上一首 / 播放暂停 / 下一首操作按钮，宽高比随画面比例并夹在系统允许范围内
 - 播放队列：从当前列表（全部 / 目录 / 搜索 / 最近）生成队列，自动连播，队列面板可点击任意一项切换
-- 权限：按系统版本申请（Android 13+ 视频权限、Android 14+ 兼容“仅选择的视频”部分授权、旧版存储权限），被拒后可跳转系统设置
+- 权限：按系统版本申请（Android 13+ 视频权限、Android 14+ 兼容“仅选择的视频”部分授权、旧版存储权限），被拒后可跳转系统设置；另提供可选的「所有文件访问权限」入口用于自动匹配 `.vtt` / `.ass` / `.ssa` 外挂字幕，不授予不影响其它功能
 - 隐私：不申请联网权限（无 `INTERNET` 权限）、无账号、无广告、无统计，所有数据仅在本机读取与保存（注：`media3-exoplayer` 合并清单会带入 `ACCESS_NETWORK_STATE` 与 `WAKE_LOCK`，仅用于播放器内部判断网络类型与播放期间持锁，本应用不使用网络）
 
 ## 技术栈
@@ -40,7 +40,8 @@ app/src/main/kotlin/com/zenkit/video/
   domain/subtitle/        字幕（纯 Kotlin）：
                           SubtitleCue / SubtitleFile（字幕模型）、SubtitleParser / SubtitleFormat（按扩展名与内容识别 SRT / WebVTT / ASS，带格式回退）、
                           SrtParser / VttParser / AssParser（SRT、WebVTT、ASS / SSA 文本与时间解析）、SubtitleTrack（按时间查找当前字幕）、
-                          SubtitleDecoder（UTF-8 / UTF-16 BOM / GBK 解码）、SubtitleMatcher（同名外挂字幕匹配，限定支持的字幕扩展名）
+                          SubtitleDecoder（UTF-8 / UTF-16 BOM / GBK 解码）、SubtitleMatcher（同名外挂字幕匹配，限定支持的字幕扩展名）、
+                          SidecarQuery（MediaStore.Files 外挂字幕查询条件：`_display_name` 前缀匹配 + media_type 5 / 0）
   domain/gesture/         GestureMath（播放器单击分区、双击快进快退、横滑进度、竖滑亮度 / 音量换算）
   domain/VideoPreferences.kt  持久化偏好接口（历史与倍速）
   domain/VideoRepository.kt   本地视频数据来源接口（扫描、同名字幕、字幕文本）
