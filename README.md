@@ -1,0 +1,36 @@
+# ZenKit 视频（ZenKit Video）
+
+面向国内使用习惯的 Android 原生本地视频播放器，全简体中文界面，纯本地运行：不申请网络权限、无账号、无云同步、无广告、无统计，是 ZenKit 中文化工具套件的一员。
+
+> 当前状态：**工程初始化中**，功能与验证结果随各功能提交持续补充。
+
+## 功能（规划，对标 ColorOS 17 系统视频播放器）
+
+- MediaStore 扫描本地视频（缩略图、按日期 / 目录分组）、列表与搜索、最近播放
+- Media3 ExoPlayer 播放：进度拖动、倍速 0.5×–2×、横竖屏、手势调节亮度 / 音量 / 进度、SRT 字幕
+- 播放队列与自动连播、记住播放位置
+
+## 技术栈
+
+- Kotlin 2.4.21 + Jetpack Compose + Material 3
+- AGP 9.4.1（内置 Kotlin）+ Gradle 9.8.2，Java 17 兼容，JDK 22 构建
+- minSdk 26 / targetSdk 36 / compileSdk 36
+- 播放内核：Media3 1.11.2（`media3-exoplayer`）
+- 共享设计系统：`com.zenkit:common`（不修改共享库，通过 `-PzenkitCommonPath` 以组合构建引用本地源码）
+
+## 构建与测试
+
+```bash
+# 单元测试
+./gradlew :app:testDebugUnitTest -PzenkitCommonPath=F:/code/h1s97x/zenkit-common --console=plain
+
+# 构建 debug APK（产物：app/build/outputs/apk/debug/app-debug.apk）
+./gradlew :app:assembleDebug -PzenkitCommonPath=F:/code/h1s97x/zenkit-common --console=plain
+```
+
+- C 盘紧张时可指定 `GRADLE_USER_HOME=F:/gradle` 复用已有依赖缓存。
+
+## 相关文档
+
+- 变更记录：`CHANGELOG.md`
+- 待办与降级项：`TODO.md`
