@@ -10,6 +10,11 @@ The format is based on Keep a Changelog.
 
 - 权限引导页底部说明由“无网络权限”改为“不联网”：`media3-exoplayer` 合并清单会带入 `ACCESS_NETWORK_STATE` 与 `WAKE_LOCK`，应用未申请 `INTERNET` 权限、无法联网；README / TODO 同步说明，TODO 补充模拟器实测范围与未验证项。
 
+### Fixed
+
+- 播放器底部面板（倍速 / 队列 / 字幕）打开时，系统返回键先关闭面板而不是直接退出播放器。
+- 手势 HUD 在拖动过程中不再提前消失（仅在松手后开始计时自动隐藏）。
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

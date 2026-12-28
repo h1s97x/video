@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.SurfaceView
 import android.view.Window
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -182,13 +183,16 @@ fun PlayerScreen(
         }
     }
 
-    // HUD 短暂显示后自动消失
-    LaunchedEffect(hud) {
-        if (hud != null) {
+    // HUD 短暂显示后自动消失；仍在拖动时不隐藏，松手后再开始计时
+    LaunchedEffect(hud, dragMode) {
+        if (hud != null && dragMode == GestureMode.NONE) {
             delay(1100L)
             hud = null
         }
     }
+
+    // 底部面板打开时，系统返回键先关闭面板而不是直接退出播放器
+    BackHandler(enabled = sheet != null) { sheet = null }
 
     // 续播提示约 5 秒后自动收起
     LaunchedEffect(videoId, route.resumeFromMs) {
