@@ -18,6 +18,16 @@
 - 播放内核：Media3 1.11.2（`media3-exoplayer`）
 - 共享设计系统：`com.zenkit:common`（不修改共享库，通过 `-PzenkitCommonPath` 以组合构建引用本地源码）
 
+## 模块与目录
+
+```text
+app/src/main/kotlin/com/zenkit/video/
+  domain/                 纯 Kotlin 业务逻辑（无 Android 依赖，可 JVM 单测）：
+                          VideoItem / VideoTitles（视频模型与标题）、VideoFormatter（时长 / 大小 / 清晰度 / 进度 / 日期）、
+                          VideoFolderLabels（目录中文名）、VideoTimeline（按日期分组）、VideoFolderGrouper（按目录分组）、
+                          VideoSearch（多关键词搜索）、PermissionPolicy（读取权限策略）
+```
+
 ## 构建与测试
 
 ```bash

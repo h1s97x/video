@@ -1,0 +1,41 @@
+package com.zenkit.video.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class PermissionPolicyTest {
+
+    @Test
+    fun requestedPermissionsDependOnSdk() {
+        assertEquals(listOf(PermissionPolicy.READ_MEDIA_VIDEO, PermissionPolicy.READ_MEDIA_VISUAL_USER_SELECTED), PermissionPolicy.requested(36))
+        assertEquals(listOf(PermissionPolicy.READ_MEDIA_VIDEO, PermissionPolicy.READ_MEDIA_VISUAL_USER_SELECTED), PermissionPolicy.requested(34))
+        assertEquals(listOf(PermissionPolicy.READ_MEDIA_VIDEO), PermissionPolicy.requested(33))
+        assertEquals(listOf(PermissionPolicy.READ_EXTERNAL_STORAGE), PermissionPolicy.requested(32))
+        assertEquals(listOf(PermissionPolicy.READ_EXTERNAL_STORAGE), PermissionPolicy.requested(26))
+    }
+
+    @Test
+    fun android14PartialAccessCountsAsAccessButNotFullAccess() {
+        val selected = setOf(PermissionPolicy.READ_MEDIA_VISUAL_USER_SELECTED)
+        assertTrue(PermissionPolicy.hasAccess(34, selected))
+        assertFalse(PermissionPolicy.hasFullAccess(34, selected))
+        assertFalse(PermissionPolicy.hasAccess(34, emptySet()))
+    }
+
+    @Test
+    fun android13RequiresReadMediaVideo() {
+        assertTrue(PermissionPolicy.hasAccess(33, setOf(PermissionPolicy.READ_MEDIA_VIDEO)))
+        assertTrue(PermissionPolicy.hasFullAccess(33, setOf(PermissionPolicy.READ_MEDIA_VIDEO)))
+        assertFalse(PermissionPolicy.hasAccess(33, setOf(PermissionPolicy.READ_EXTERNAL_STORAGE)))
+        assertFalse(PermissionPolicy.hasAccess(33, emptySet()))
+    }
+
+    @Test
+    fun legacyAndroidUsesExternalStorage() {
+        assertTrue(PermissionPolicy.hasAccess(32, setOf(PermissionPolicy.READ_EXTERNAL_STORAGE)))
+        assertTrue(PermissionPolicy.hasFullAccess(26, setOf(PermissionPolicy.READ_EXTERNAL_STORAGE)))
+        assertFalse(PermissionPolicy.hasAccess(32, setOf(PermissionPolicy.READ_MEDIA_VIDEO)))
+    }
+}
