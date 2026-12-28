@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
             // 播放状态 / 画面比例变化时同步 PiP 参数：画面比例、播放暂停与上一首 / 下一首按钮、是否允许按 Home 自动进入
             LaunchedEffect(route?.currentVideo?.id, route?.isPlaying, route?.error, route?.videoAspect, inPip) {
                 runCatching { setPictureInPictureParams(buildPipParams(route)) }
+                    .onFailure { Log.w(TAG, "更新画中画参数失败", it) }
             }
             VideoApp(
                 viewModel = viewModel,
@@ -93,6 +95,8 @@ class MainActivity : ComponentActivity() {
         if (!supportsPip()) return
         val route = viewModel.state.value.player ?: return
         runCatching { enterPictureInPictureMode(buildPipParams(route)) }
+            .onSuccess { Log.i(TAG, "请求进入画中画：accepted=$it") }
+            .onFailure { Log.w(TAG, "进入画中画失败", it) }
     }
 
     /** 构造画中画参数：宽高比夹在系统允许范围内，附带播放暂停 / 上一首 / 下一首按钮。 */
@@ -130,5 +134,9 @@ class MainActivity : ComponentActivity() {
         )
         val title = getString(titleRes)
         return RemoteAction(Icon.createWithResource(this, iconRes), title, title, pendingIntent)
+    }
+
+    private companion object {
+        const val TAG = "ZenKitVideo"
     }
 }
