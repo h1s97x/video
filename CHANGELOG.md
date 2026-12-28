@@ -8,6 +8,7 @@ The format is based on Keep a Changelog.
 
 ### Changed
 
+- 应用图标由占位图标替换为 ZenKit v2 统一图标（`zenkit-app-icons-v2` 的 `video`，莓果紫 `#A94BD9`）：`mipmap-xxxhdpi/ic_launcher_foreground.png` 与 `ic_launcher_background.png`（432×432）直接取自资产包作为自适应前景 / 背景层，`mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用 `@mipmap` 图层；由 `video.png`（1024×1024）缩放生成 mdpi–xxxhdpi（48 / 72 / 96 / 144 / 192 px）的 `ic_launcher.png` 与 `ic_launcher_round.png` 传统兜底；README / TODO 同步。
 - 权限引导页底部说明由“无网络权限”改为“不联网”：`media3-exoplayer` 合并清单会带入 `ACCESS_NETWORK_STATE` 与 `WAKE_LOCK`，应用未申请 `INTERNET` 权限、无法联网；README / TODO 同步说明，TODO 补充模拟器实测范围与未验证项。
 
 ### Fixed

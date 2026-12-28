@@ -22,6 +22,7 @@
 - minSdk 26 / targetSdk 36 / compileSdk 36
 - 播放内核：Media3 1.11.2（`media3-exoplayer`）
 - 共享设计系统：`com.zenkit:common`（不修改共享库，通过 `-PzenkitCommonPath` 以组合构建引用本地源码）
+- 图标：ZenKit v2 统一应用图标（`zenkit-app-icons-v2` 的 `video`，莓果紫主色 `#A94BD9`，白色播放卡片 + 播放键 + 双段进度条）——自适应层为 `mipmap-xxxhdpi/ic_launcher_foreground.png` + `ic_launcher_background.png`（432×432，取自资产包），由 `mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml` 引用；另含 mdpi–xxxhdpi 的 `ic_launcher.png` / `ic_launcher_round.png` 传统兜底，`AndroidManifest.xml` 指向 `@mipmap/ic_launcher` / `@mipmap/ic_launcher_round`
 
 ## 模块与目录
 
