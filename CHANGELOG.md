@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Changed
+
+- 权限引导页底部说明由“无网络权限”改为“不联网”：`media3-exoplayer` 合并清单会带入 `ACCESS_NETWORK_STATE` 与 `WAKE_LOCK`，应用未申请 `INTERNET` 权限、无法联网；README / TODO 同步说明，TODO 补充模拟器实测范围与未验证项。
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

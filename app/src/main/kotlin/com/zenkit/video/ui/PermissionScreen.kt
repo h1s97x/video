@@ -240,7 +240,7 @@ fun PermissionScreen(
                 )
                 Spacer(Modifier.size(7.dp))
                 Text(
-                    text = "无网络权限 · 无账号 · 不收集任何数据",
+                    text = "不联网 · 无账号 · 不收集任何数据",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.muted,
                     fontWeight = FontWeight.Medium,
