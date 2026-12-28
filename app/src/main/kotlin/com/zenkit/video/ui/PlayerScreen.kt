@@ -3,10 +3,13 @@ package com.zenkit.video.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.SurfaceView
@@ -245,6 +248,27 @@ fun PlayerScreen(
     val launchSubtitlePicker: () -> Unit = {
         viewModel.beginExternalPicker()
         runCatching { subtitlePicker.launch(arrayOf("*/*")) }.onFailure { viewModel.endExternalPicker() }
+    }
+
+    // ---------- 「所有文件访问权限」（Android 11+ 自动匹配 .vtt / .ass 字幕需要） ----------
+    var allFilesAccess by remember { mutableStateOf(hasAllFilesAccess()) }
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val granted = hasAllFilesAccess()
+        allFilesAccess = granted
+        if (granted) viewModel.retryAutoSubtitle()
+    }
+    val requestAllFilesAccess: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appSettings = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            )
+            val ok = runCatching { allFilesAccessLauncher.launch(appSettings) }.isSuccess
+            if (!ok) {
+                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                runCatching { allFilesAccessLauncher.launch(fallback) }
+            }
+        }
     }
 
     val toggleOrientation: () -> Unit = {
@@ -772,6 +796,8 @@ fun PlayerScreen(
                         onToggle = viewModel::toggleSubtitle,
                         onClear = viewModel::clearSubtitle,
                         onPick = launchSubtitlePicker,
+                        allFilesAccess = allFilesAccess,
+                        onRequestAllFilesAccess = requestAllFilesAccess,
                     )
                 }
             }
@@ -1175,6 +1201,8 @@ private fun SubtitleSheet(
     onToggle: () -> Unit,
     onClear: () -> Unit,
     onPick: () -> Unit,
+    allFilesAccess: Boolean,
+    onRequestAllFilesAccess: () -> Unit,
 ) {
     val palette = LocalVideoPalette.current
     Column(
@@ -1257,6 +1285,39 @@ private fun SubtitleSheet(
                         .background(palette.surface)
                         .padding(14.dp),
                 )
+                // Android 11+ 上 .vtt / .ass 是非媒体文件，未授权「所有文件访问」时应用读取不到，给出可选引导
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !allFilesAccess) {
+                    Spacer(Modifier.height(8.dp))
+                    val accessInteraction = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surfaceAlt)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = "系统限制：Android 11 及以上只能自动读取 .srt 字幕；.vtt / .ass 需要开启「所有文件访问权限」后才能自动匹配，否则请手动选择字幕文件。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.muted,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "开启所有文件访问权限",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = accessInteraction,
+                                    indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
+                                    role = Role.Button,
+                                    onClick = onRequestAllFilesAccess,
+                                )
+                                .padding(vertical = 6.dp),
+                        )
+                    }
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -1286,6 +1347,12 @@ private fun SubtitleSheet(
 }
 
 // ---------- 系统工具 ----------
+
+/** 是否已授予「所有文件访问权限」（Android 11+ 自动匹配 .vtt / .ass 等非媒体字幕文件用；更低版本恒为 true）。 */
+private fun hasAllFilesAccess(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
+    return runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+}
 
 /** 从 Compose 的 Context 向上找宿主 Activity。 */
 private fun Context.findActivity(): Activity? {

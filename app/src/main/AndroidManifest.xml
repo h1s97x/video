@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 仅申请读取本机视频、后台播放与通知所需权限，不声明 INTERNET -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -7,6 +8,11 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- Android 11+ 的 .vtt / .ass / .ssa 属于非媒体文件，MediaStore 默认对其它应用不可见，
+         用户可选授予「所有文件访问权限」后自动匹配这些外挂字幕；不授予时仍可手动选择字幕文件 -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
     <!-- 退到后台 / 画中画时继续播放（媒体播放类型前台服务） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

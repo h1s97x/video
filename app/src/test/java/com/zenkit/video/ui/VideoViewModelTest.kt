@@ -952,6 +952,62 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun retryAutoSubtitleLoadsSidecarOnceVisible() {
+        // 模拟 Android 11+ 未授权「所有文件访问」时 .vtt / .ass 不可见：首次自动匹配为空，
+        // 授权后调用 retryAutoSubtitle 应该重新扫描并加载
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        val before = env.vm.state.value.player?.subtitle
+        assertNotNull(before)
+        assertFalse(before.hasTrack)
+        assertFalse(before.loading)
+
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.vtt", "Movies/", "content://sub/vtt")))
+        env.repo.subtitleTexts = mapOf("content://sub/vtt" to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n授权后 VTT")
+        env.vm.retryAutoSubtitle()
+
+        val after = env.vm.state.value.player?.subtitle
+        assertNotNull(after)
+        assertTrue(after.hasTrack)
+        assertTrue(after.autoDetected)
+        assertEquals("视频1.vtt", after.fileName)
+        assertEquals(listOf("授权后 VTT"), after.cues.single().lines)
+    }
+
+    @Test
+    fun retryAutoSubtitleDoesNotOverrideExistingSubtitle() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.srt", "Movies/", "content://sub/srt")))
+        env.repo.subtitleTexts = mapOf("content://sub/srt" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals("视频1.srt", env.vm.state.value.player?.subtitle?.fileName)
+
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.vtt", "Movies/", "content://sub/vtt")))
+        env.repo.subtitleTexts = mapOf("content://sub/vtt" to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n新 VTT")
+        env.vm.retryAutoSubtitle()
+
+        val subtitle = env.vm.state.value.player?.subtitle
+        assertNotNull(subtitle)
+        assertEquals("视频1.srt", subtitle.fileName)
+        assertTrue(subtitle.autoDetected)
+        assertEquals(2, subtitle.cues.size)
+        assertEquals(listOf("你好"), subtitle.cues.first().lines)
+    }
+
+    @Test
+    fun retryAutoSubtitleIgnoredWithoutPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.vtt", "Movies/", "content://sub/vtt")))
+        env.repo.subtitleTexts = mapOf("content://sub/vtt" to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nVTT")
+        env.vm.refresh()
+        env.vm.retryAutoSubtitle()
+        assertNull(env.vm.state.value.player)
+        assertNull(env.vm.state.value.error)
+    }
+
+    @Test
     fun manualSubtitleDecodeFailureShowsError() {
         val env = newEnv(videos = listOf(sampleVideo(1)))
         env.repo.subtitleTexts = mapOf("content://doc/1" to null)

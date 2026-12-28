@@ -280,6 +280,18 @@ class VideoViewModel(
         }
     }
 
+    /**
+     * 重新尝试自动匹配当前视频的外挂字幕。
+     * 典型场景：Android 11+ 上 .vtt / .ass 等非媒体字幕文件在未授予「所有文件访问权限」时对应用不可见，
+     * 用户从系统设置授权返回后调用本方法重新扫描；已有字幕（自动或手动）时不覆盖。
+     */
+    fun retryAutoSubtitle() {
+        val route = _state.value.player ?: return
+        if (route.subtitle.hasTrack || route.subtitle.loading) return
+        val video = route.currentVideo ?: return
+        startAutoSubtitle(video)
+    }
+
     private fun startAutoSubtitle(video: VideoItem) {
         subtitleJob?.cancel()
         subtitleJob = workScope.launch {
