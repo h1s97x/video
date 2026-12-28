@@ -5,8 +5,10 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Log
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoRepository
+import com.zenkit.video.domain.subtitle.SidecarQuery
 import com.zenkit.video.domain.subtitle.SubtitleDecoder
 import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.domain.subtitle.SubtitleFormat
@@ -124,11 +126,10 @@ class MediaStoreVideoSource(
     override fun findSidecarSubtitles(video: VideoItem): List<SubtitleFile> {
         val base = SubtitleMatcher.baseName(video.displayName)
         if (base.isEmpty()) return emptyList()
-        val prefix = escapeLike(base) + "%"
-        val extensions = SubtitleFormat.EXTENSIONS.toList()
-        val nameClause = extensions.joinToString(" OR ") { "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? ESCAPE '\\'" }
-        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? AND ($nameClause)"
-        val args = arrayOf(SUBTITLE_MEDIA_TYPE.toString()) + extensions.map { "$prefix.$it" }
+        // .srt 被系统识别为字幕（media_type=5），.vtt/.ass/.ssa 是普通文件（media_type=0），两者都要查
+        val extensions = SubtitleFormat.EXTENSIONS.sorted()
+        val selection = SidecarQuery.selection(extensions)
+        val args = SidecarQuery.args(base, extensions)
         val collection = MediaStore.Files.getContentUri(VOLUME_EXTERNAL)
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
@@ -137,11 +138,16 @@ class MediaStoreVideoSource(
         )
         val cursor = try {
             resolver.query(collection, projection, selection, args, null)
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            Log.w(TAG, "字幕查询被拒绝 base=$base", e)
             return emptyList()
-        } catch (_: IllegalArgumentException) {
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "字幕查询参数被拒绝 base=$base", e)
             return emptyList()
-        } ?: return emptyList()
+        } ?: run {
+            Log.w(TAG, "字幕查询返回空游标 base=$base")
+            return emptyList()
+        }
         val files = cursor.use { c ->
             val idCol = c.getColumnIndex(MediaStore.MediaColumns._ID)
             val nameCol = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
@@ -175,11 +181,14 @@ class MediaStoreVideoSource(
         if (uri.isBlank()) return null
         val bytes = try {
             resolver.openInputStream(Uri.parse(uri))?.use { readLimited(it, MAX_SUBTITLE_BYTES) }
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            Log.w(TAG, "读取字幕被拒绝 uri=$uri", e)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "读取字幕参数错误 uri=$uri", e)
             null
-        } catch (_: java.io.IOException) {
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "读取字幕失败 uri=$uri", e)
             null
         } ?: return null
         return SubtitleDecoder.decode(bytes)
@@ -199,16 +208,9 @@ class MediaStoreVideoSource(
         return out.toByteArray()
     }
 
-    private fun escapeLike(text: String): String = buildString(text.length) {
-        for (ch in text) {
-            if (ch == '%' || ch == '_' || ch == '\\') append('\\')
-            append(ch)
-        }
-    }
-
     private companion object {
+        const val TAG = "ZenKitVideo"
         const val VOLUME_EXTERNAL = "external"
-        const val SUBTITLE_MEDIA_TYPE = 0
         const val MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
     }
 }
