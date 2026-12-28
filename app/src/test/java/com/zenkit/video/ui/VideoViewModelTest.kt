@@ -1,0 +1,983 @@
+package com.zenkit.video.ui
+
+import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.VideoPreferences
+import com.zenkit.video.domain.VideoRepository
+import com.zenkit.video.domain.playback.HistoryEntry
+import com.zenkit.video.domain.playback.PlaybackQueue
+import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.subtitle.SubtitleFile
+import com.zenkit.video.playback.PlaybackPhase
+import com.zenkit.video.playback.PlayerSnapshot
+import com.zenkit.video.playback.VideoPlayer
+import com.zenkit.video.sampleVideo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** VideoViewModel 单测：全部用假仓库 / 假偏好 / 假播放内核 + Unconfined 调度器同步驱动。 */
+class VideoViewModelTest {
+
+    private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
+    private val baseSec = 1_700_000_000L
+
+    // ---------- 夹具 ----------
+
+    private class FakeRepository : VideoRepository {
+        var videos: List<VideoItem> = emptyList()
+        var failLoad: Boolean = false
+        var subtitles: Map<Long, List<SubtitleFile>> = emptyMap()
+        var subtitleTexts: Map<String, String?> = emptyMap()
+        var loadCount: Int = 0
+
+        override fun loadVideos(): List<VideoItem> {
+            loadCount++
+            if (failLoad) throw IllegalStateException("boom")
+            return videos
+        }
+
+        override fun findSidecarSubtitles(video: VideoItem): List<SubtitleFile> = subtitles[video.id].orEmpty()
+
+        override fun loadSubtitleText(uri: String): String? = subtitleTexts[uri]
+    }
+
+    private class FakePreferences : VideoPreferences {
+        var history: List<HistoryEntry> = emptyList()
+        var speed: Float = PlaybackSpeed.DEFAULT
+        var saveHistoryCount: Int = 0
+        var saveSpeedCount: Int = 0
+
+        override fun loadHistory(): List<HistoryEntry> = history
+        override fun saveHistory(entries: List<HistoryEntry>) {
+            history = entries
+            saveHistoryCount++
+        }
+
+        override fun loadPlaybackSpeed(): Float = speed
+        override fun savePlaybackSpeed(speed: Float) {
+            this.speed = speed
+            saveSpeedCount++
+        }
+    }
+
+    private class FakePlayer : VideoPlayer {
+        private val listeners = mutableListOf<(PlayerSnapshot) -> Unit>()
+        override var snapshot: PlayerSnapshot = PlayerSnapshot()
+            private set
+        val calls = mutableListOf<String>()
+        var positionMs: Long = 0L
+
+        override fun addListener(listener: (PlayerSnapshot) -> Unit) {
+            listeners += listener
+        }
+
+        override fun removeListener(listener: (PlayerSnapshot) -> Unit) {
+            listeners -= listener
+        }
+
+        private fun emit(next: PlayerSnapshot) {
+            snapshot = next
+            for (listener in listeners.toList()) listener(next)
+        }
+
+        override fun play(queue: List<VideoItem>, startIndex: Int, speed: Float) {
+            calls += "play:$startIndex"
+            val index = PlaybackQueue.clampIndex(startIndex, queue.size)
+            val video = queue[index]
+            positionMs = 0L
+            emit(
+                PlayerSnapshot(
+                    queue = queue,
+                    index = index,
+                    isPlaying = true,
+                    phase = PlaybackPhase.BUFFERING,
+                    durationMs = video.durationMs,
+                    speed = speed,
+                    repeatMode = snapshot.repeatMode,
+                    videoAspect = video.aspectRatio,
+                    error = null,
+                ),
+            )
+        }
+
+        override fun togglePlayPause() {
+            calls += "toggle"
+            if (snapshot.phase == PlaybackPhase.ENDED) {
+                positionMs = 0L
+                emit(snapshot.copy(phase = PlaybackPhase.BUFFERING, isPlaying = true, error = null))
+            } else {
+                emit(snapshot.copy(isPlaying = !snapshot.isPlaying))
+            }
+        }
+
+        override fun pause() {
+            calls += "pause"
+            if (snapshot.isPlaying) emit(snapshot.copy(isPlaying = false))
+        }
+
+        override fun stop() {
+            calls += "stop"
+            positionMs = 0L
+            emit(PlayerSnapshot(speed = snapshot.speed, repeatMode = snapshot.repeatMode))
+        }
+
+        override fun seekTo(positionMs: Long) {
+            calls += "seekTo:$positionMs"
+            this.positionMs = positionMs
+        }
+
+        override fun seekBy(deltaMs: Long) {
+            calls += "seekBy:$deltaMs"
+            seekTo(positionMs + deltaMs)
+        }
+
+        override fun jumpTo(index: Int) {
+            calls += "jumpTo:$index"
+            val queue = snapshot.queue
+            if (queue.isEmpty()) return
+            val target = PlaybackQueue.clampIndex(index, queue.size)
+            val video = queue[target]
+            positionMs = 0L
+            emit(
+                snapshot.copy(
+                    index = target,
+                    durationMs = video.durationMs,
+                    videoAspect = video.aspectRatio,
+                    phase = PlaybackPhase.BUFFERING,
+                    isPlaying = true,
+                    error = null,
+                ),
+            )
+        }
+
+        override fun next() {
+            calls += "next"
+        }
+
+        override fun previous() {
+            calls += "previous"
+        }
+
+        override fun setSpeed(speed: Float) {
+            calls += "setSpeed:$speed"
+            emit(snapshot.copy(speed = speed))
+        }
+
+        override fun setRepeatMode(mode: RepeatMode) {
+            calls += "repeat:${mode.name}"
+            emit(snapshot.copy(repeatMode = mode))
+        }
+
+        override fun currentPositionMs(): Long = positionMs
+
+        override fun release() {
+            calls += "release"
+        }
+
+        /** 模拟内核进入可播放状态，时长可能被内核修正。 */
+        fun becomeReady(durationMs: Long = snapshot.durationMs) {
+            emit(snapshot.copy(phase = PlaybackPhase.READY, durationMs = durationMs))
+        }
+
+        /** 模拟自动连播切到队列第 index 项。 */
+        fun autoAdvanceTo(index: Int) {
+            val video = snapshot.queue[index]
+            positionMs = 0L
+            emit(
+                snapshot.copy(
+                    index = index,
+                    durationMs = video.durationMs,
+                    videoAspect = video.aspectRatio,
+                    phase = PlaybackPhase.BUFFERING,
+                    isPlaying = true,
+                    error = null,
+                ),
+            )
+        }
+
+        fun end() {
+            positionMs = snapshot.durationMs
+            emit(snapshot.copy(phase = PlaybackPhase.ENDED, isPlaying = false))
+        }
+
+        fun fail(message: String = "无法播放该视频") {
+            emit(snapshot.copy(error = message, isPlaying = false))
+        }
+    }
+
+    private class Env(
+        val vm: VideoViewModel,
+        val repo: FakeRepository,
+        val prefs: FakePreferences,
+        val player: FakePlayer,
+    )
+
+    private fun newEnv(
+        videos: List<VideoItem> = emptyList(),
+        history: List<HistoryEntry> = emptyList(),
+        speed: Float = PlaybackSpeed.DEFAULT,
+        clock: () -> Long = { 1_700_000_500_000L },
+    ): Env {
+        val repo = FakeRepository().apply { this.videos = videos }
+        val prefs = FakePreferences().apply {
+            this.history = history
+            this.speed = speed
+        }
+        val player = FakePlayer()
+        val vm = VideoViewModel(
+            repository = repo,
+            preferences = prefs,
+            player = player,
+            io = Dispatchers.Unconfined,
+            clock = clock,
+            zone = zone,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        return Env(vm, repo, prefs, player)
+    }
+
+    private fun historyEntry(
+        videoId: Long,
+        positionMs: Long,
+        durationMs: Long = 60_000L,
+        playedAtMs: Long = baseSec * 1000L,
+    ) = HistoryEntry(
+        videoId = videoId,
+        title = "视频$videoId",
+        positionMs = positionMs,
+        durationMs = durationMs,
+        playedAtMs = playedAtMs,
+    )
+
+    private val srtText = "1\n00:00:01,000 --> 00:00:03,000\n你好\n\n2\n00:00:05,000 --> 00:00:07,000\n世界\n"
+
+    // ---------- 扫描与分组 ----------
+
+    @Test
+    fun refreshLoadsVideosIntoSectionsFoldersAndRecent() {
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, dateAddedSec = baseSec),
+                sampleVideo(2, dateAddedSec = baseSec + 50),
+            ),
+        )
+        env.vm.refresh()
+        val s = env.vm.state.value
+        assertFalse(s.loading)
+        assertTrue(s.scanned)
+        assertNull(s.error)
+        assertEquals(1, env.repo.loadCount)
+        assertEquals(2, s.videos.size)
+        // 同一天 → 一个分组，组内按时间倒序
+        assertEquals(1, s.sections.size)
+        assertEquals(listOf(2L, 1L), s.sections[0].items.map { it.id })
+        assertEquals(listOf(2L, 1L), s.timelineQueue.map { it.id })
+        // 同一目录 Camera → 一个文件夹，封面取最新
+        assertEquals(1, s.folders.size)
+        assertEquals("相机", s.folders[0].name)
+        assertEquals(2, s.folders[0].count)
+        assertEquals(2L, s.folders[0].cover.id)
+        assertTrue(s.recent.isEmpty())
+    }
+
+    @Test
+    fun refreshFailureSetsErrorAndKeepsScanned() {
+        val env = newEnv()
+        env.repo.failLoad = true
+        env.vm.refresh()
+        val s = env.vm.state.value
+        assertFalse(s.loading)
+        assertTrue(s.scanned)
+        assertEquals(VideoViewModel.ERROR_LOAD_VIDEOS, s.error)
+        assertTrue(s.videos.isEmpty())
+        env.vm.consumeError()
+        assertNull(env.vm.state.value.error)
+    }
+
+    @Test
+    fun emptyLibraryRefreshesToEmptyState() {
+        val env = newEnv()
+        env.vm.refresh()
+        val s = env.vm.state.value
+        assertTrue(s.scanned)
+        assertFalse(s.loading)
+        assertNull(s.error)
+        assertTrue(s.videos.isEmpty())
+        assertTrue(s.sections.isEmpty())
+        assertTrue(s.folders.isEmpty())
+        assertTrue(s.recent.isEmpty())
+    }
+
+    @Test
+    fun selectTabClosesOpenFolder() {
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+        )
+        env.vm.refresh()
+        val folder = env.vm.state.value.folders.first { it.key == 100L }
+        env.vm.openFolder(folder)
+        assertEquals("相机", env.vm.state.value.folderOpen?.name)
+        assertEquals(listOf(1L), env.vm.state.value.folderVideos.map { it.id })
+
+        env.vm.selectTab(VideoTab.RECENT)
+        val s = env.vm.state.value
+        assertEquals(VideoTab.RECENT, s.tab)
+        assertNull(s.folderOpen)
+        assertTrue(s.folderVideos.isEmpty())
+
+        env.vm.closeFolder()
+        assertNull(env.vm.state.value.folderOpen)
+    }
+
+    @Test
+    fun openFolderListsOnlyThatFolderNewestFirst() {
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, dateAddedSec = baseSec + 10, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, dateAddedSec = baseSec + 30, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(3, dateAddedSec = baseSec + 20, bucketId = 200L, bucketName = "WeChat"),
+            ),
+        )
+        env.vm.refresh()
+        val folder = env.vm.state.value.folders.first { it.key == 100L }
+        env.vm.openFolder(folder)
+        assertEquals(listOf(2L, 1L), env.vm.state.value.folderVideos.map { it.id })
+
+        // 刷新后仍停留在目录详情并更新列表
+        env.repo.videos = env.repo.videos.filter { it.id != 2L }
+        env.vm.refresh()
+        assertNotNull(env.vm.state.value.folderOpen)
+        assertEquals(listOf(1L), env.vm.state.value.folderVideos.map { it.id })
+    }
+
+    @Test
+    fun searchFiltersVideosAndCloseClearsQuery() {
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, displayName = "旅行第一天.mp4", title = "旅行第一天", bucketName = "Camera"),
+                sampleVideo(2, displayName = "会议记录.mp4", title = "会议记录", bucketName = "WeChat"),
+            ),
+        )
+        env.vm.refresh()
+        assertTrue(env.vm.state.value.searchResults.isEmpty())
+
+        env.vm.toggleSearch()
+        assertTrue(env.vm.state.value.searchActive)
+        env.vm.setQuery("旅行")
+        assertEquals(listOf(1L), env.vm.state.value.searchResults.map { it.id })
+
+        env.vm.setQuery("微信")
+        assertEquals(listOf(2L), env.vm.state.value.searchResults.map { it.id })
+
+        env.vm.setQuery("   ")
+        assertTrue(env.vm.state.value.searchResults.isEmpty())
+
+        env.vm.setQuery("不存在")
+        assertTrue(env.vm.state.value.searchResults.isEmpty())
+
+        env.vm.setQuery("旅行")
+        env.vm.closeSearch()
+        assertFalse(env.vm.state.value.searchActive)
+        assertEquals("", env.vm.state.value.query)
+
+        env.vm.toggleSearch()
+        env.vm.toggleSearch()
+        assertFalse(env.vm.state.value.searchActive)
+    }
+
+    @Test
+    fun recentFollowsHistoryAndSkipsMissingVideos() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2)),
+            history = listOf(
+                historyEntry(1, 10_000, playedAtMs = 1_000L),
+                historyEntry(99, 20_000, playedAtMs = 9_000L),
+                historyEntry(2, 30_000, playedAtMs = 5_000L),
+            ),
+        )
+        // 初始就带有按最近播放倒序的历史
+        assertEquals(listOf(99L, 2L, 1L), env.vm.state.value.history.map { it.videoId })
+
+        env.vm.refresh()
+        val recent = env.vm.state.value.recent
+        assertEquals(listOf(2L, 1L), recent.map { it.video.id })
+        assertEquals(30_000L, recent[0].entry.positionMs)
+        assertEquals(10_000L, recent[1].entry.positionMs)
+    }
+
+    // ---------- 打开播放与续播 ----------
+
+    @Test
+    fun openPlayerStartsQueueAtSelectedVideo() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2), sampleVideo(3)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 2L)
+        val route = env.vm.state.value.player
+        assertNotNull(route)
+        assertTrue(env.player.calls.contains("play:1"))
+        assertEquals(1, route.index)
+        assertEquals(2L, route.currentVideo?.id)
+        assertTrue(route.hasQueue)
+        assertTrue(route.hasMultiple)
+        assertEquals(PlaybackPhase.BUFFERING, route.phase)
+        assertTrue(route.isPlaying)
+        assertTrue(route.subtitle.loading.not())
+        assertFalse(route.subtitle.hasTrack)
+        assertTrue(env.player.calls.none { it.startsWith("seekTo") })
+    }
+
+    @Test
+    fun openPlayerFallsBackToFirstWhenIdMissing() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 999L)
+        assertEquals(0, env.vm.state.value.player?.index)
+    }
+
+    @Test
+    fun openPlayerIgnoresEmptyQueue() {
+        val env = newEnv()
+        env.vm.openPlayer(emptyList(), 1L)
+        assertNull(env.vm.state.value.player)
+        assertTrue(env.player.calls.isEmpty())
+    }
+
+    @Test
+    fun resumeFromHistorySeeksToSavedPositionAndShowsHint() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2)),
+            history = listOf(historyEntry(2, 25_000)),
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 2L)
+        val route = env.vm.state.value.player
+        assertNotNull(route)
+        assertEquals(25_000L, route.resumeFromMs)
+        assertTrue(env.player.calls.contains("seekTo:25000"))
+        assertEquals(25_000L, env.player.positionMs)
+    }
+
+    @Test
+    fun noResumeWhenSavedPositionTooCloseToStart() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1)),
+            history = listOf(historyEntry(1, 2_000)),
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals(0L, env.vm.state.value.player?.resumeFromMs)
+        assertTrue(env.player.calls.none { it.startsWith("seekTo") })
+    }
+
+    @Test
+    fun noResumeWhenSavedPositionNearEnd() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1)),
+            history = listOf(historyEntry(1, 56_000, durationMs = 60_000L)),
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals(0L, env.vm.state.value.player?.resumeFromMs)
+        assertTrue(env.player.calls.none { it.startsWith("seekTo") })
+    }
+
+    @Test
+    fun dismissResumeHintClearsFlagButKeepsPosition() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1)),
+            history = listOf(historyEntry(1, 25_000)),
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.vm.dismissResumeHint()
+        assertEquals(0L, env.vm.state.value.player?.resumeFromMs)
+        assertEquals(1, env.player.calls.count { it == "seekTo:25000" })
+        assertNotNull(env.vm.state.value.player?.currentVideo)
+    }
+
+    @Test
+    fun restartCurrentSeeksToZeroAndClearsHint() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1)),
+            history = listOf(historyEntry(1, 25_000)),
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.vm.restartCurrent()
+        assertEquals("seekTo:0", env.player.calls.last())
+        assertEquals(0L, env.vm.state.value.player?.resumeFromMs)
+        assertEquals(0L, env.player.positionMs)
+    }
+
+    // ---------- 播放命令 ----------
+
+    @Test
+    fun nextPreviousAndSeekDelegateToPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+
+        env.vm.next()
+        env.vm.previous()
+        env.vm.seekBy(10_000L)
+        env.vm.seekTo(999_999L)
+        env.vm.seekTo(-5L)
+        env.vm.seekTo(30_000L)
+
+        assertTrue(env.player.calls.contains("next"))
+        assertTrue(env.player.calls.contains("previous"))
+        assertTrue(env.player.calls.contains("seekBy:10000"))
+        assertTrue(env.player.calls.contains("seekTo:60000"))
+        assertTrue(env.player.calls.contains("seekTo:0"))
+        assertTrue(env.player.calls.contains("seekTo:30000"))
+    }
+
+    @Test
+    fun selectQueueItemJumpsOrRestartsCurrent() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2), sampleVideo(3)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals(2, env.vm.state.value.player?.index)
+        // timelineQueue 顺序为 [3,2,1]；选下标 0（视频 3）
+        env.vm.selectQueueItem(0)
+        assertEquals("jumpTo:0", env.player.calls.last())
+        assertEquals(0, env.vm.state.value.player?.index)
+        assertEquals(3L, env.vm.state.value.player?.currentVideo?.id)
+
+        // 再点当前项：从头重播
+        env.vm.selectQueueItem(0)
+        assertEquals("seekTo:0", env.player.calls.last())
+        assertEquals(0L, env.vm.state.value.player?.resumeFromMs)
+
+        // 越界下标忽略
+        env.vm.selectQueueItem(9)
+        assertEquals("seekTo:0", env.player.calls.last())
+    }
+
+    @Test
+    fun setSpeedPersistsAndApplies() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.setSpeed(1.5f)
+        assertEquals(1.5f, env.prefs.speed)
+        assertEquals(1, env.prefs.saveSpeedCount)
+        assertTrue(env.player.calls.contains("setSpeed:1.5"))
+        assertEquals(1.5f, env.vm.state.value.player?.speed)
+
+        // 不在档位里的值吸附到最近档 2.0×
+        env.vm.setSpeed(3.7f)
+        assertEquals(2.0f, env.prefs.speed)
+        assertEquals(2.0f, env.vm.state.value.player?.speed)
+    }
+
+    @Test
+    fun persistedSpeedIsUsedOnNextPlay() {
+        val env = newEnv(videos = listOf(sampleVideo(1)), speed = 1.25f)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals(1.25f, env.vm.state.value.player?.speed)
+    }
+
+    @Test
+    fun cycleRepeatLoopsOffAllOne() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals(RepeatMode.OFF, env.vm.state.value.player?.repeatMode)
+
+        env.vm.cycleRepeat()
+        assertEquals(RepeatMode.ALL, env.vm.state.value.player?.repeatMode)
+        env.vm.cycleRepeat()
+        assertEquals(RepeatMode.ONE, env.vm.state.value.player?.repeatMode)
+        env.vm.cycleRepeat()
+        assertEquals(RepeatMode.OFF, env.vm.state.value.player?.repeatMode)
+        assertEquals(3, env.player.calls.count { it.startsWith("repeat:") })
+    }
+
+    // ---------- 历史与位置持久化 ----------
+
+    @Test
+    fun positionTickThrottlesHistoryWrites() {
+        var now = 5_000L
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)), clock = { now })
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 2L)
+        env.player.becomeReady(60_000L)
+
+        env.vm.onPositionTick(0L)
+        assertEquals(0, env.prefs.saveHistoryCount)
+
+        env.vm.onPositionTick(1_500L)
+        assertEquals(1, env.prefs.saveHistoryCount)
+        val first = env.prefs.history.first()
+        assertEquals(2L, first.videoId)
+        assertEquals("视频2", first.title)
+        assertEquals(1_500L, first.positionMs)
+        assertEquals(60_000L, first.durationMs)
+        assertEquals(5_000L, first.playedAtMs)
+        // 最近播放同步更新
+        assertEquals(2L, env.vm.state.value.recent.first().video.id)
+        assertEquals(1_500L, env.vm.state.value.recent.first().entry.positionMs)
+
+        // 位置变化不足 1 秒：不写
+        env.vm.onPositionTick(2_200L)
+        assertEquals(1, env.prefs.saveHistoryCount)
+
+        // 位置变化达到 1 秒：写入并更新 playedAt
+        now = 6_000L
+        env.vm.onPositionTick(2_500L)
+        assertEquals(2, env.prefs.saveHistoryCount)
+        assertEquals(2_500L, env.prefs.history.first().positionMs)
+        assertEquals(6_000L, env.prefs.history.first().playedAtMs)
+        assertEquals(1, env.prefs.history.size)
+
+        // 拖动/回跳：反向变化超过 1 秒也立即记录
+        env.vm.onPositionTick(500L)
+        assertEquals(3, env.prefs.saveHistoryCount)
+        assertEquals(500L, env.prefs.history.first().positionMs)
+    }
+
+    @Test
+    fun recentOrdersByMostRecentPlayback() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady()
+        env.vm.onPositionTick(5_000L)
+        env.vm.closePlayer()
+
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 2L)
+        env.player.becomeReady()
+        env.vm.onPositionTick(8_000L)
+        env.vm.closePlayer()
+
+        assertEquals(listOf(2L, 1L), env.vm.state.value.recent.map { it.video.id })
+        assertEquals(8_000L, env.vm.state.value.recent[0].entry.positionMs)
+        assertEquals(5_000L, env.vm.state.value.recent[1].entry.positionMs)
+    }
+
+    @Test
+    fun endedRecordsFinishedHistoryOnce() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.vm.onPositionTick(10_000L)
+        assertEquals(1, env.prefs.saveHistoryCount)
+
+        env.player.end()
+        assertEquals(2, env.prefs.saveHistoryCount)
+        val entry = env.prefs.history.first()
+        assertEquals(60_000L, entry.positionMs)
+        assertEquals(60_000L, entry.durationMs)
+        assertTrue(entry.finished)
+        assertFalse(entry.hasResumeProgress)
+
+        // 重复的 ENDED 快照不重复写入
+        env.player.end()
+        assertEquals(2, env.prefs.saveHistoryCount)
+
+        // 播完后位置回调不再写入
+        env.vm.onPositionTick(30_000L)
+        assertEquals(2, env.prefs.saveHistoryCount)
+    }
+
+    @Test
+    fun togglePlayPauseOnEndedRestartsAndAllowsRecordingAgain() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.end()
+        assertEquals(1, env.prefs.saveHistoryCount)
+        assertEquals(PlaybackPhase.ENDED, env.vm.state.value.player?.phase)
+
+        env.vm.togglePlayPause()
+        assertTrue(env.player.calls.contains("toggle"))
+        assertEquals(PlaybackPhase.BUFFERING, env.vm.state.value.player?.phase)
+        assertTrue(env.vm.state.value.player?.isPlaying == true)
+
+        env.vm.onPositionTick(1_000L)
+        assertEquals(2, env.prefs.saveHistoryCount)
+        assertFalse(env.prefs.history.first().finished)
+
+        env.player.end()
+        assertEquals(3, env.prefs.saveHistoryCount)
+        assertEquals(60_000L, env.prefs.history.first().positionMs)
+        assertTrue(env.prefs.history.first().finished)
+    }
+
+    @Test
+    fun closePlayerPersistsStopsAndClearsRoute() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 12_000L
+
+        env.vm.closePlayer()
+        assertNull(env.vm.state.value.player)
+        assertTrue(env.player.calls.contains("stop"))
+        assertEquals(12_000L, env.prefs.history.first().positionMs)
+
+        // 再次打开同一视频：按刚才保存的位置续播
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals(12_000L, env.vm.state.value.player?.resumeFromMs)
+        assertEquals(12_000L, env.player.positionMs)
+    }
+
+    @Test
+    fun closePlayerWithoutRouteIsNoOp() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.closePlayer()
+        assertTrue(env.player.calls.isEmpty())
+        assertEquals(0, env.prefs.saveHistoryCount)
+    }
+
+    @Test
+    fun onAppBackgroundedPausesAndPersists() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 8_000L
+
+        env.vm.onAppBackgrounded()
+        assertTrue(env.player.calls.contains("pause"))
+        assertEquals(false, env.vm.state.value.player?.isPlaying)
+        assertEquals(1, env.prefs.saveHistoryCount)
+        assertEquals(8_000L, env.prefs.history.first().positionMs)
+    }
+
+    @Test
+    fun onAppBackgroundedSkippedWhilePickerOpen() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 8_000L
+
+        env.vm.beginExternalPicker()
+        env.vm.onAppBackgrounded()
+        assertFalse(env.player.calls.contains("pause"))
+        assertEquals(0, env.prefs.saveHistoryCount)
+        assertEquals(true, env.vm.state.value.player?.isPlaying)
+
+        env.vm.endExternalPicker()
+        env.vm.onAppBackgrounded()
+        assertTrue(env.player.calls.contains("pause"))
+        assertEquals(1, env.prefs.saveHistoryCount)
+        assertEquals(8_000L, env.prefs.history.first().positionMs)
+    }
+
+    @Test
+    fun onAppBackgroundedBeforePlayingDoesNothing() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.onAppBackgrounded()
+        assertTrue(env.player.calls.isEmpty())
+        assertEquals(0, env.prefs.saveHistoryCount)
+    }
+
+    @Test
+    fun playerErrorExposedAndNothingPersisted() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.fail()
+        val route = env.vm.state.value.player
+        assertEquals("无法播放该视频", route?.error)
+        assertEquals(false, route?.isPlaying)
+
+        env.vm.onPositionTick(5_000L)
+        env.player.positionMs = 5_000L
+        env.vm.onAppBackgrounded()
+        assertEquals(0, env.prefs.saveHistoryCount)
+    }
+
+    // ---------- 自动连播与字幕 ----------
+
+    @Test
+    fun autoAdvanceToNextVideoResumesAndLoadsAutoSubtitle() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2)),
+            history = listOf(historyEntry(1, 20_000)),
+        )
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.srt", "Movies/", "content://sub/1")))
+        env.repo.subtitleTexts = mapOf("content://sub/1" to srtText)
+        env.vm.refresh()
+
+        // timelineQueue 顺序为 [2,1]：从视频 2（下标 0）开始
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 2L)
+        val before = env.vm.state.value.player
+        assertNotNull(before)
+        assertEquals(2L, before.currentVideo?.id)
+        assertFalse(before.subtitle.hasTrack)
+        assertFalse(before.subtitle.loading)
+
+        env.player.becomeReady(60_000L)
+        env.player.autoAdvanceTo(1)
+
+        val route = env.vm.state.value.player
+        assertNotNull(route)
+        assertEquals(1L, route.currentVideo?.id)
+        assertEquals(20_000L, route.resumeFromMs)
+        assertTrue(env.player.calls.contains("seekTo:20000"))
+        assertTrue(route.subtitle.hasTrack)
+        assertEquals(2, route.subtitle.cues.size)
+        assertEquals("视频1.srt", route.subtitle.fileName)
+        assertTrue(route.subtitle.autoDetected)
+        assertTrue(route.subtitle.visible)
+        assertFalse(route.subtitle.loading)
+    }
+
+    @Test
+    fun autoSubtitleSkipsUnreadableCandidateAndUsesNext() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(
+            1L to listOf(
+                SubtitleFile("视频1.srt", "Movies/", "content://sub/bad"),
+                SubtitleFile("视频1.zh.srt", "Movies/", "content://sub/good"),
+            ),
+        )
+        env.repo.subtitleTexts = mapOf(
+            "content://sub/bad" to null,
+            "content://sub/good" to srtText,
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        val subtitle = env.vm.state.value.player?.subtitle
+        assertNotNull(subtitle)
+        assertTrue(subtitle.hasTrack)
+        assertEquals("视频1.zh.srt", subtitle.fileName)
+        assertTrue(subtitle.autoDetected)
+    }
+
+    @Test
+    fun autoSubtitleIgnoresParsedEmptyFile() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.srt", "Movies/", "content://sub/1")))
+        env.repo.subtitleTexts = mapOf("content://sub/1" to "不是字幕")
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        val subtitle = env.vm.state.value.player?.subtitle
+        assertNotNull(subtitle)
+        assertFalse(subtitle.hasTrack)
+        assertNull(subtitle.fileName)
+        assertFalse(subtitle.loading)
+        assertNull(env.vm.state.value.error)
+    }
+
+    @Test
+    fun manualSubtitleLoadReplacesTrack() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+        val subtitle = env.vm.state.value.player?.subtitle
+        assertNotNull(subtitle)
+        assertTrue(subtitle.hasTrack)
+        assertEquals(2, subtitle.cues.size)
+        assertEquals("我的字幕.srt", subtitle.fileName)
+        assertFalse(subtitle.autoDetected)
+        assertTrue(subtitle.visible)
+        assertFalse(subtitle.loading)
+    }
+
+    @Test
+    fun manualSubtitleDecodeFailureShowsError() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to null)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.loadSubtitleFromUri("content://doc/1", "坏字幕.srt")
+        assertEquals(VideoViewModel.ERROR_SUBTITLE_DECODE, env.vm.state.value.error)
+        val subtitle = env.vm.state.value.player?.subtitle
+        assertNotNull(subtitle)
+        assertFalse(subtitle.hasTrack)
+        assertFalse(subtitle.loading)
+        assertNull(subtitle.fileName)
+    }
+
+    @Test
+    fun manualSubtitleWithNoCuesShowsError() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to "只是一段普通文字")
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.loadSubtitleFromUri("content://doc/1", "空字幕.srt")
+        assertEquals(VideoViewModel.ERROR_SUBTITLE_EMPTY, env.vm.state.value.error)
+        assertFalse(env.vm.state.value.player?.subtitle?.hasTrack ?: true)
+    }
+
+    @Test
+    fun manualSubtitleIgnoredWithoutPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText)
+        env.vm.refresh()
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+        assertNull(env.vm.state.value.error)
+        assertNull(env.vm.state.value.player)
+    }
+
+    @Test
+    fun toggleAndClearSubtitle() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+
+        env.vm.toggleSubtitle()
+        assertEquals(false, env.vm.state.value.player?.subtitle?.visible)
+        assertTrue(env.vm.state.value.player?.subtitle?.hasTrack == true)
+
+        env.vm.toggleSubtitle()
+        assertEquals(true, env.vm.state.value.player?.subtitle?.visible)
+
+        env.vm.clearSubtitle()
+        val cleared = env.vm.state.value.player?.subtitle
+        assertEquals(SubtitleState(), cleared)
+    }
+
+    @Test
+    fun switchingVideoClearsPreviousSubtitle() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.repo.subtitles = mapOf(2L to listOf(SubtitleFile("视频2.srt", "Movies/", "content://sub/2")))
+        env.repo.subtitleTexts = mapOf("content://sub/2" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertFalse(env.vm.state.value.player?.subtitle?.hasTrack ?: true)
+
+        env.vm.selectQueueItem(0)
+        val route = env.vm.state.value.player
+        assertEquals(2L, route?.currentVideo?.id)
+        assertEquals("视频2.srt", route?.subtitle?.fileName)
+        assertTrue(route?.subtitle?.hasTrack == true)
+
+        env.vm.selectQueueItem(1)
+        val back = env.vm.state.value.player
+        assertEquals(1L, back?.currentVideo?.id)
+        assertFalse(back?.subtitle?.hasTrack ?: true)
+        assertNull(back?.subtitle?.fileName)
+    }
+}

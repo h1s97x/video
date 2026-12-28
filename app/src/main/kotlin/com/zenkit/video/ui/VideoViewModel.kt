@@ -1,0 +1,458 @@
+package com.zenkit.video.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.zenkit.video.domain.VideoFolder
+import com.zenkit.video.domain.VideoFolderGrouper
+import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.VideoPreferences
+import com.zenkit.video.domain.VideoRepository
+import com.zenkit.video.domain.VideoTimeline
+import com.zenkit.video.domain.playback.HistoryEntry
+import com.zenkit.video.domain.playback.PlaybackHistory
+import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.ResumePolicy
+import com.zenkit.video.domain.subtitle.SrtParser
+import com.zenkit.video.domain.subtitle.SubtitleCue
+import com.zenkit.video.playback.PlaybackPhase
+import com.zenkit.video.playback.PlayerSnapshot
+import com.zenkit.video.playback.VideoPlayer
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
+import kotlin.math.abs
+
+/**
+ * 视频库与播放器的唯一 ViewModel：
+ * - 扫描与分组（全部 / 目录 / 最近 / 搜索）
+ * - 把播放内核快照合并进界面状态，处理新视频的续播、字幕加载与播放历史落盘
+ * - 持有倍速设置（跨视频保留并持久化）
+ *
+ * 构造参数可注入 IO 调度器 / 时钟 / 时区 / 外部协程作用域，便于 JVM 单测同步驱动。
+ */
+class VideoViewModel(
+    private val repository: VideoRepository,
+    private val preferences: VideoPreferences,
+    private val player: VideoPlayer,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    scope: CoroutineScope? = null,
+) : ViewModel() {
+
+    private val workScope: CoroutineScope = scope ?: viewModelScope
+
+    private val initialHistory: List<HistoryEntry> =
+        PlaybackHistory.sortRecent(runCatching { preferences.loadHistory() }.getOrDefault(emptyList()))
+
+    private var playbackSpeed: Float =
+        PlaybackSpeed.sanitize(runCatching { preferences.loadPlaybackSpeed() }.getOrDefault(PlaybackSpeed.DEFAULT))
+
+    private val _state = MutableStateFlow(VideoUiState(history = initialHistory))
+    val state: StateFlow<VideoUiState> = _state.asStateFlow()
+
+    private var loadJob: Job? = null
+    private var subtitleJob: Job? = null
+
+    /** 已经为哪个视频做过「续播 / 字幕」初始化。 */
+    private var appliedVideoId: Long = -1L
+
+    /** 已经为哪个视频记录过「看完」历史，避免连续 ENDED 快照重复写入。 */
+    private var finishedRecordedForId: Long = -1L
+
+    /** 上次持久化播放位置对应的视频与位置（用于节流）。 */
+    private var lastPersistedId: Long = -1L
+    private var lastPersistedPos: Long = 0L
+
+    /** 是否正在等待外部界面（系统文件选择器等）返回；期间切后台不暂停播放。 */
+    private var externalPickerOpen: Boolean = false
+
+    private val playerListener: (PlayerSnapshot) -> Unit = { onPlayerSnapshot(it) }
+
+    init {
+        player.addListener(playerListener)
+    }
+
+    // ---------- 扫描与浏览 ----------
+
+    /** 权限就绪或手动刷新时调用：重新扫描本地视频并重算分组。 */
+    fun refresh() {
+        loadJob?.cancel()
+        _state.update { it.copy(loading = true) }
+        loadJob = workScope.launch {
+            val items = runCatching { withContext(io) { repository.loadVideos() } }.getOrNull()
+            _state.update { s ->
+                if (items == null) {
+                    s.copy(loading = false, scanned = true, error = s.error ?: ERROR_LOAD_VIDEOS)
+                } else {
+                    s.copy(
+                        loading = false,
+                        scanned = true,
+                        videos = items,
+                        sections = VideoTimeline.group(items, zone, clock()),
+                        folders = VideoFolderGrouper.group(items),
+                        recent = recentOf(items, s.history),
+                        folderVideos = s.folderOpen?.let { route -> VideoFolderGrouper.videosIn(items, route.folderKey) }
+                            ?: emptyList(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: VideoTab) {
+        if (_state.value.tab == tab && _state.value.folderOpen == null) return
+        _state.update { it.copy(tab = tab, folderOpen = null, folderVideos = emptyList()) }
+    }
+
+    fun toggleSearch() {
+        _state.update { s ->
+            if (s.searchActive) s.copy(searchActive = false, query = "") else s.copy(searchActive = true)
+        }
+    }
+
+    fun closeSearch() {
+        _state.update { it.copy(searchActive = false, query = "") }
+    }
+
+    fun setQuery(query: String) {
+        _state.update { it.copy(query = query) }
+    }
+
+    fun openFolder(folder: VideoFolder) {
+        _state.update { s ->
+            s.copy(
+                folderOpen = FolderRoute(folder.key, folder.name),
+                folderVideos = VideoFolderGrouper.videosIn(s.videos, folder.key),
+            )
+        }
+    }
+
+    fun closeFolder() {
+        _state.update { it.copy(folderOpen = null, folderVideos = emptyList()) }
+    }
+
+    // ---------- 播放器 ----------
+
+    /**
+     * 以 [queue] 为播放队列、从 [startVideoId] 对应项开始播放。
+     * 播放内核会同步回调首帧快照，续播位置与字幕在快照处理里统一完成。
+     */
+    fun openPlayer(queue: List<VideoItem>, startVideoId: Long) {
+        if (queue.isEmpty()) return
+        val index = queue.indexOfFirst { it.id == startVideoId }.let { if (it < 0) 0 else it }
+        appliedVideoId = -1L
+        player.play(queue, index, playbackSpeed)
+    }
+
+    fun closePlayer() {
+        if (_state.value.player == null) return
+        persistCurrentPosition()
+        subtitleJob?.cancel()
+        appliedVideoId = -1L
+        finishedRecordedForId = -1L
+        _state.update { it.copy(player = null) }
+        player.stop()
+    }
+
+    fun togglePlayPause() {
+        val route = _state.value.player ?: return
+        if (route.phase == PlaybackPhase.ENDED) {
+            // 播完后再点播放：内核会从头重播，重置看完标记与节流起点
+            finishedRecordedForId = -1L
+            lastPersistedId = route.currentVideo?.id ?: -1L
+            lastPersistedPos = 0L
+        }
+        player.togglePlayPause()
+    }
+
+    fun next() {
+        if (_state.value.player == null) return
+        player.next()
+    }
+
+    fun previous() {
+        if (_state.value.player == null) return
+        player.previous()
+    }
+
+    /** 跳到队列第 [index] 项；点当前项等同从头重播。 */
+    fun selectQueueItem(index: Int) {
+        val route = _state.value.player ?: return
+        if (index !in route.queue.indices) return
+        if (index == route.index) {
+            restartCurrent()
+        } else {
+            player.jumpTo(index)
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val route = _state.value.player ?: return
+        if (!route.hasQueue) return
+        val target = ResumePolicy.clampPosition(positionMs, route.durationMs)
+        if (route.phase == PlaybackPhase.ENDED) finishedRecordedForId = -1L
+        player.seekTo(target)
+    }
+
+    fun seekBy(deltaMs: Long) {
+        if (_state.value.player == null) return
+        player.seekBy(deltaMs)
+    }
+
+    /** 从头重播当前视频，并收起续播提示。 */
+    fun restartCurrent() {
+        val route = _state.value.player ?: return
+        if (!route.hasQueue) return
+        finishedRecordedForId = -1L
+        lastPersistedId = route.currentVideo?.id ?: -1L
+        lastPersistedPos = 0L
+        player.seekTo(0L)
+        _state.update { s -> s.copy(player = s.player?.copy(resumeFromMs = 0L)) }
+    }
+
+    fun dismissResumeHint() {
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            if (route.resumeFromMs == 0L) s else s.copy(player = route.copy(resumeFromMs = 0L))
+        }
+    }
+
+    /** 设置倍速：吸附到最近档位，应用到当前播放并持久化（下一次打开视频沿用）。 */
+    fun setSpeed(speed: Float) {
+        val sanitized = PlaybackSpeed.sanitize(speed)
+        playbackSpeed = sanitized
+        preferences.savePlaybackSpeed(sanitized)
+        player.setSpeed(sanitized)
+    }
+
+    fun cycleRepeat() {
+        val current = _state.value.player?.repeatMode ?: player.snapshot.repeatMode
+        player.setRepeatMode(current.next())
+    }
+
+    // ---------- 字幕 ----------
+
+    fun toggleSubtitle() {
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(subtitle = route.subtitle.copy(visible = !route.subtitle.visible)))
+        }
+    }
+
+    fun clearSubtitle() {
+        val route = _state.value.player ?: return
+        if (!route.subtitle.hasTrack && route.subtitle.fileName == null && !route.subtitle.loading) return
+        subtitleJob?.cancel()
+        setSubtitleState(SubtitleState())
+    }
+
+    /** 手动选择字幕文件（系统文件选择器返回的 content URI）。 */
+    fun loadSubtitleFromUri(uri: String, displayName: String) {
+        val video = _state.value.player?.currentVideo ?: return
+        subtitleJob?.cancel()
+        setSubtitleState(SubtitleState(loading = true))
+        subtitleJob = workScope.launch {
+            val text = runCatching { withContext(io) { repository.loadSubtitleText(uri) } }.getOrNull()
+            if (_state.value.player?.currentVideo?.id != video.id) return@launch
+            if (text == null) {
+                setSubtitleState(SubtitleState())
+                _state.update { it.copy(error = ERROR_SUBTITLE_DECODE) }
+                return@launch
+            }
+            val cues = runCatching { SrtParser.parse(text) }.getOrDefault(emptyList())
+            if (cues.isEmpty()) {
+                setSubtitleState(SubtitleState())
+                _state.update { it.copy(error = ERROR_SUBTITLE_EMPTY) }
+            } else {
+                setSubtitleState(
+                    SubtitleState(cues = cues, visible = true, fileName = displayName, autoDetected = false),
+                )
+            }
+        }
+    }
+
+    private fun startAutoSubtitle(video: VideoItem) {
+        subtitleJob?.cancel()
+        subtitleJob = workScope.launch {
+            val found = runCatching {
+                withContext(io) {
+                    for (file in repository.findSidecarSubtitles(video)) {
+                        val text = repository.loadSubtitleText(file.uri) ?: continue
+                        val cues = SrtParser.parse(text)
+                        if (cues.isNotEmpty()) return@withContext AutoSubtitle(file.displayName, cues)
+                    }
+                    null
+                }
+            }.getOrNull()
+            if (_state.value.player?.currentVideo?.id != video.id) return@launch
+            setSubtitleState(
+                if (found == null) {
+                    SubtitleState()
+                } else {
+                    SubtitleState(cues = found.cues, visible = true, fileName = found.fileName, autoDetected = true)
+                },
+            )
+        }
+    }
+
+    private fun setSubtitleState(subtitle: SubtitleState) {
+        _state.update { s -> s.copy(player = s.player?.copy(subtitle = subtitle)) }
+    }
+
+    // ---------- 历史与位置持久化 ----------
+
+    /** 播放器每秒（或每次刷新位置）调用：节流写入播放历史，便于中断后续播。 */
+    fun onPositionTick(positionMs: Long) {
+        val route = _state.value.player ?: return
+        val video = route.currentVideo ?: return
+        if (route.error != null || route.phase == PlaybackPhase.IDLE || route.phase == PlaybackPhase.ENDED) return
+        val pos = positionMs.coerceAtLeast(0L)
+        if (pos <= 0L) return
+        val sameVideo = lastPersistedId == video.id
+        if (sameVideo && abs(pos - lastPersistedPos) < PERSIST_STEP_MS) return
+        recordPosition(video, pos, route.durationMs)
+    }
+
+    /** 应用退到后台：暂停播放并立刻保存当前位置。 */
+    fun onAppBackgrounded() {
+        if (externalPickerOpen) return
+        if (_state.value.player == null) return
+        player.pause()
+        persistCurrentPosition()
+    }
+
+    /** 系统文件选择器即将打开：期间不把 onStop 当作退到后台。 */
+    fun beginExternalPicker() {
+        externalPickerOpen = true
+    }
+
+    /** 提示条已展示后清除错误文案。 */
+    fun consumeError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    /** 系统文件选择器已返回（无论是否选中文件）。 */
+    fun endExternalPicker() {
+        externalPickerOpen = false
+    }
+
+    private fun persistCurrentPosition() {
+        val route = _state.value.player ?: return
+        val video = route.currentVideo ?: return
+        if (route.phase == PlaybackPhase.ENDED) {
+            recordFinished(video, route.durationMs)
+            return
+        }
+        if (route.error != null) return
+        val pos = player.currentPositionMs().coerceAtLeast(0L)
+        if (pos <= 0L) return
+        recordPosition(video, pos, route.durationMs)
+    }
+
+    private fun recordPosition(video: VideoItem, positionMs: Long, durationMs: Long) {
+        val duration = durationMs.coerceAtLeast(0L)
+        val pos = ResumePolicy.clampPosition(positionMs, duration)
+        lastPersistedId = video.id
+        lastPersistedPos = pos
+        recordHistory(video, pos, duration)
+    }
+
+    private fun recordFinished(video: VideoItem, durationMs: Long) {
+        if (finishedRecordedForId == video.id) return
+        val duration = (if (durationMs > 0L) durationMs else video.durationMs).coerceAtLeast(0L)
+        finishedRecordedForId = video.id
+        lastPersistedId = video.id
+        lastPersistedPos = duration
+        recordHistory(video, duration, duration)
+    }
+
+    private fun recordHistory(video: VideoItem, positionMs: Long, durationMs: Long) {
+        val entry = HistoryEntry(
+            videoId = video.id,
+            title = video.displayTitle,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            playedAtMs = clock(),
+        )
+        val newHistory = PlaybackHistory.record(_state.value.history, entry)
+        _state.update { s ->
+            s.copy(history = newHistory, recent = recentOf(s.videos, newHistory))
+        }
+        runCatching { preferences.saveHistory(newHistory) }
+    }
+
+    // ---------- 播放内核快照 ----------
+
+    private fun onPlayerSnapshot(snapshot: PlayerSnapshot) {
+        if (!snapshot.hasQueue) {
+            // 内核被清空（stop）：若界面仍认为在播放则收起播放器
+            if (_state.value.player != null) _state.update { it.copy(player = null) }
+            appliedVideoId = -1L
+            return
+        }
+        val video = snapshot.currentVideo ?: return
+        val prev = _state.value.player
+        val sameAsPrev = prev?.currentVideo?.id == video.id
+        val isNewVideo = video.id != appliedVideoId
+        var resumeFromMs = if (sameAsPrev) prev?.resumeFromMs ?: 0L else 0L
+        var subtitle = if (sameAsPrev) prev?.subtitle ?: SubtitleState() else SubtitleState()
+
+        if (isNewVideo) {
+            appliedVideoId = video.id
+            finishedRecordedForId = -1L
+            subtitleJob?.cancel()
+            val saved = PlaybackHistory.find(_state.value.history, video.id)
+            val resume = if (saved != null) ResumePolicy.resumePosition(saved.positionMs, saved.durationMs) else 0L
+            resumeFromMs = resume
+            lastPersistedId = video.id
+            lastPersistedPos = resume
+            subtitle = SubtitleState(loading = true)
+            // 先让内核跳到续播位置，再更新界面（此刻 ExoPlayer 已切到目标媒体项）
+            if (resume > 0L) player.seekTo(resume)
+        }
+
+        val route = PlayerRoute(
+            queue = snapshot.queue,
+            index = snapshot.index,
+            isPlaying = snapshot.isPlaying,
+            phase = snapshot.phase,
+            durationMs = snapshot.durationMs,
+            speed = snapshot.speed,
+            repeatMode = snapshot.repeatMode,
+            videoAspect = snapshot.videoAspect,
+            error = snapshot.error,
+            resumeFromMs = resumeFromMs,
+            subtitle = subtitle,
+        )
+        _state.update { it.copy(player = route) }
+
+        if (isNewVideo) startAutoSubtitle(video)
+        if (snapshot.phase == PlaybackPhase.ENDED) recordFinished(video, snapshot.durationMs)
+    }
+
+    override fun onCleared() {
+        player.removeListener(playerListener)
+        loadJob?.cancel()
+        subtitleJob?.cancel()
+    }
+
+    private class AutoSubtitle(val fileName: String, val cues: List<SubtitleCue>)
+
+    companion object {
+        const val ERROR_LOAD_VIDEOS = "读取视频失败，请稍后重试"
+        const val ERROR_SUBTITLE_DECODE = "无法读取字幕文件或无法识别字幕编码（支持 UTF-8 / GBK）"
+        const val ERROR_SUBTITLE_EMPTY = "未在文件中识别到 SRT 字幕内容"
+
+        /** 播放位置每变化至少 1 秒才写一次历史。 */
+        const val PERSIST_STEP_MS = 1_000L
+    }
+}

@@ -1,0 +1,90 @@
+package com.zenkit.video.ui
+
+import com.zenkit.video.domain.DateSection
+import com.zenkit.video.domain.VideoFolder
+import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.VideoSearch
+import com.zenkit.video.domain.playback.HistoryEntry
+import com.zenkit.video.domain.playback.PlaybackHistory
+import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.subtitle.SubtitleCue
+import com.zenkit.video.playback.PlaybackPhase
+
+/** 视频库页签。 */
+enum class VideoTab(val label: String) {
+    ALL("全部"),
+    FOLDERS("目录"),
+    RECENT("最近"),
+}
+
+/** 已打开的目录详情。 */
+data class FolderRoute(val folderKey: Long, val name: String)
+
+/** 最近播放列表的一项：视频 + 对应的播放记录。 */
+data class RecentItem(val video: VideoItem, val entry: HistoryEntry)
+
+/** 当前视频的字幕状态（外挂 SRT）。 */
+data class SubtitleState(
+    val cues: List<SubtitleCue> = emptyList(),
+    val visible: Boolean = true,
+    val fileName: String? = null,
+    val autoDetected: Boolean = false,
+    val loading: Boolean = false,
+) {
+    val hasTrack: Boolean get() = cues.isNotEmpty()
+}
+
+/** 播放器界面路由：镜像播放内核快照，外加续播提示与字幕等界面态。 */
+data class PlayerRoute(
+    val queue: List<VideoItem> = emptyList(),
+    val index: Int = -1,
+    val isPlaying: Boolean = false,
+    val phase: PlaybackPhase = PlaybackPhase.IDLE,
+    val durationMs: Long = 0L,
+    val speed: Float = PlaybackSpeed.DEFAULT,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val videoAspect: Float = VideoItem.DEFAULT_ASPECT,
+    val error: String? = null,
+    val resumeFromMs: Long = 0L,
+    val subtitle: SubtitleState = SubtitleState(),
+) {
+    val currentVideo: VideoItem? get() = queue.getOrNull(index)
+    val hasQueue: Boolean get() = currentVideo != null
+    val hasMultiple: Boolean get() = queue.size > 1
+}
+
+/** 视频库的完整界面状态。 */
+data class VideoUiState(
+    val tab: VideoTab = VideoTab.ALL,
+    val loading: Boolean = false,
+    val scanned: Boolean = false,
+    val videos: List<VideoItem> = emptyList(),
+    val sections: List<DateSection> = emptyList(),
+    val folders: List<VideoFolder> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
+    val recent: List<RecentItem> = emptyList(),
+    val searchActive: Boolean = false,
+    val query: String = "",
+    val folderOpen: FolderRoute? = null,
+    val folderVideos: List<VideoItem> = emptyList(),
+    val player: PlayerRoute? = null,
+    val error: String? = null,
+) {
+    /** 搜索框有内容时的结果（按标题 / 文件名 / 目录 / 路径多关键词匹配）；空关键词返回空列表。 */
+    val searchResults: List<VideoItem>
+        get() = if (query.isBlank()) emptyList() else VideoSearch.filter(videos, query)
+
+    /** 全部页签的显示队列：与时间线展示顺序一致。 */
+    val timelineQueue: List<VideoItem>
+        get() = sections.flatMap { it.items }
+}
+
+/** 把播放历史与当前视频列表对齐成「最近播放」：没有对应视频的记录跳过，按最近播放倒序。 */
+fun recentOf(videos: List<VideoItem>, history: List<HistoryEntry>): List<RecentItem> {
+    if (videos.isEmpty() || history.isEmpty()) return emptyList()
+    val byId = videos.associateBy { it.id }
+    return PlaybackHistory.sortRecent(history).mapNotNull { entry ->
+        byId[entry.videoId]?.let { RecentItem(it, entry) }
+    }
+}

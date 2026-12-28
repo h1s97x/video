@@ -42,6 +42,12 @@ app/src/main/kotlin/com/zenkit/video/
   playback/               播放内核：
                           VideoPlayer / PlayerSnapshot / VideoSurfaceHost（内核接口与快照）、
                           ExoPlayerVideoPlayer（Media3 ExoPlayer 封装：队列自动连播、循环模式、倍速、音频焦点）
+  ui/                     界面状态与基础组件：
+                          VideoUiState（页签、目录详情、最近播放、播放器路由与字幕状态）、
+                          VideoViewModel（扫描 / 搜索 / 队列 / 续播 / 字幕 / 历史落盘的状态管理，构造参数可注入以便 JVM 单测）、
+                          ui/theme/（VideoTheme 调色板与排版，VideoMotion 动效令牌）、
+                          ui/components/（自绘图标 VideoIcons、按压回弹与触感 Interactions、缩略图 VideoThumbnail、
+                          VideoBadge / WatchProgressBar / EmptyState / FilterPill / RoundIconButton / DayHeader 等通用组件）
   VideoApplication.kt     持有 AppContainer
 ```
 
