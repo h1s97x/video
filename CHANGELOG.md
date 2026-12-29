@@ -23,6 +23,9 @@ The format is based on Keep a Changelog.
 - 首次手势引导层：`VideoPreferences` 新增 `loadGestureGuideSeen` / `saveGestureGuideSeen`（`gesture_guide_seen`），`VideoUiState` 新增 `showGestureGuide`，`VideoViewModel` 新增 `dismissGestureGuide`；首次进入播放器显示「手势与操作」半透明引导层（单击、双击、长按、横滑、竖滑说明），点「知道了」、遮罩或按返回键关闭并持久化，之后不再显示；新增 2 个 `VideoViewModel` 单测。
 - 触控锁定：播放器顶栏新增「锁定触控」按钮，锁定后收起控制层与面板、停止长按倍速，手势层只响应单击显隐「触控已锁定 / 解锁」提示，双击、长按与横竖滑全部忽略；点「解锁」、按返回键、切换视频或进入画中画时解除锁定；`VideoIcons` 新增 `Lock` 图标。
 - 通知栏与媒体会话封面：`PlaybackService` 为通知增加大图标并为 `MediaMetadata` 写入 `METADATA_KEY_ALBUM_ART`，封面取自缩略图加载器（先读内存缓存，未命中异步加载 512px 并刷新通知），按当前视频 id 校验，`onDestroy` 取消在途加载。
+- 循环模式记忆：`RepeatMode` 新增 `DEFAULT` 与 `fromStored`，`VideoPreferences` / `SharedPrefsVideoPreferences` 新增 `loadRepeatMode` / `saveRepeatMode`（`repeat_mode`），`VideoViewModel` 启动时恢复上次循环模式并在 `cycleRepeat()` 切换后持久化；默认顺序播放不额外调用内核。
+- 字幕字号三档：新增纯 Kotlin `SubtitleFontScale`（小 0.85× / 标准 1.0× / 大 1.3×），`PlayerRoute` 增加 `subtitleFontScale`，`VideoPreferences` / `SharedPrefsVideoPreferences` 增加 `loadSubtitleScale` / `saveSubtitleScale`（`subtitle_scale`），字幕叠加层按档位缩放字号与行高（画中画小窗沿用同一档位），字幕面板新增高亮当前档的三档选择控件；新增 4 个 `SubtitleFontScale` 单测与 2 个 `VideoViewModel` 单测。
+- 最近播放管理：`VideoViewModel` 新增 `clearHistory` / `removeHistory` 并统一经 `applyHistory` 更新界面状态与持久化；最近页签顶部新增「共 N 条播放记录」与「清空历史」入口，每张最近播放卡片右侧新增移除记录按钮（带独立语义标签与危险色反馈）；清空或移除后对应视频下次打开从头播放；新增 4 个 `VideoViewModel` 单测。
 
 ### Changed
 
@@ -42,6 +45,9 @@ The format is based on Keep a Changelog.
 - 播放器底部面板（倍速 / 队列 / 字幕）打开时，系统返回键先关闭面板而不是直接退出播放器。
 - 手势 HUD 在拖动过程中不再提前消失（仅在松手后开始计时自动隐藏）。
 - 外挂字幕自动匹配在 Android 16 上始终为空：`MediaStore.Files` 查询的条件列名由裸 `display_name` 改为 `_display_name`（MediaProvider 的严格 SQL 校验会以 `Invalid token display_name` 拒绝整个查询，异常被吞掉后表现为查不到字幕）；同时查询条件放宽为 `media_type = 5（字幕）或 0（无类型）`，覆盖系统未映射 MIME 的 `.vtt` / `.ass` / `.ssa`；条件与参数抽到纯 Kotlin `SidecarQuery`（新增 6 个单测），查询 / 读取失败时改为记录警告日志。
+- 重叠字幕提前消失：`SubtitleTrack` 新增前缀最大结束时间数组，较晚开始的字幕结束后回退查找仍在覆盖当前时间的更早字幕，时间偏移换算同样遵守回退；补充 3 个重叠字幕单测。
+- 无 BOM 的 UTF-16 字幕乱码：`SubtitleDecoder` 按奇偶位 NUL 字节分布识别无 BOM 的 UTF-16LE / UTF-16BE，严格解码且排除含 NUL 字符的误判，奇数长度文件与 UTF-8 / GBK 中文不受影响；补充无 BOM 与奇数长度单测。
+- 文件大小进位后单位错误：`VideoFormatter.formatSize` 在四舍五入结果达到 1024 时进位到下一单位，`1048575` 字节显示为 `1 MB` 而不是 `1024 KB`；新增进位单测。
 
 ## [0.0.1] - 2026-12-29
 
