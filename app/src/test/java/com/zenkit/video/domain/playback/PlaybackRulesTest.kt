@@ -28,6 +28,38 @@ class PlaybackRulesTest {
     }
 
     @Test
+    fun sanitizeClampsInfinitiesAndExtremesToBoundaryOptions() {
+        assertEquals(2.0f, PlaybackSpeed.sanitize(Float.POSITIVE_INFINITY))
+        assertEquals(0.5f, PlaybackSpeed.sanitize(Float.NEGATIVE_INFINITY))
+        assertEquals(2.0f, PlaybackSpeed.sanitize(Float.MAX_VALUE))
+        assertEquals(0.5f, PlaybackSpeed.sanitize(-Float.MAX_VALUE))
+        assertEquals(2.0f, PlaybackSpeed.sanitize(1.9999f))
+        assertEquals(0.5f, PlaybackSpeed.sanitize(0.5001f))
+        assertEquals(2.0f, PlaybackSpeed.sanitize(100f))
+    }
+
+    @Test
+    fun sanitizeBreaksMidpointTiesTowardLowerOption() {
+        // 0.625 恰好位于 0.5 与 0.75 中间，取靠前档位；0.875 位于 0.75 与 1.0 中间
+        assertEquals(0.5f, PlaybackSpeed.sanitize(0.625f))
+        assertEquals(0.75f, PlaybackSpeed.sanitize(0.875f))
+        assertEquals(1.0f, PlaybackSpeed.sanitize(1.125f))
+        assertEquals(1.25f, PlaybackSpeed.sanitize(1.375f))
+        assertEquals(1.5f, PlaybackSpeed.sanitize(1.75f))
+    }
+
+    @Test
+    fun nextAndPreviousClampInfiniteInput() {
+        // +∞ 先夹到 2.0×（最后一档），-∞ 先夹到 0.5×（第一档），再按循环规则进退
+        assertEquals(0.5f, PlaybackSpeed.next(Float.POSITIVE_INFINITY))
+        assertEquals(0.75f, PlaybackSpeed.next(Float.NEGATIVE_INFINITY))
+        assertEquals(1.5f, PlaybackSpeed.previous(Float.POSITIVE_INFINITY))
+        assertEquals(2.0f, PlaybackSpeed.previous(Float.NEGATIVE_INFINITY))
+        assertEquals("2.0×", PlaybackSpeed.label(Float.POSITIVE_INFINITY))
+        assertEquals("0.5×", PlaybackSpeed.label(Float.NEGATIVE_INFINITY))
+    }
+
+    @Test
     fun labelsAreFormattedWithTimesSign() {
         assertEquals("0.5×", PlaybackSpeed.label(0.5f))
         assertEquals("0.75×", PlaybackSpeed.label(0.75f))

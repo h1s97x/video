@@ -9,10 +9,11 @@ object PlaybackSpeed {
     const val MIN = 0.5f
     const val MAX = 2.0f
 
-    /** 把任意输入夹到可选档位里最接近的一档；NaN 回退到 1.0×。 */
+    /** 把任意输入夹到可选档位里最接近的一档；NaN 回退到 1.0×，超出范围（含无穷）先夹到 0.5× / 2.0×。 */
     fun sanitize(speed: Float): Float {
         if (speed.isNaN()) return DEFAULT
-        return OPTIONS.minByOrNull { abs(it - speed) } ?: DEFAULT
+        val clamped = speed.coerceIn(MIN, MAX)
+        return OPTIONS.minByOrNull { abs(it - clamped) } ?: DEFAULT
     }
 
     /** 展示文案：0.5× / 0.75× / 1.0× / 1.25× / 1.5× / 2.0×。 */
