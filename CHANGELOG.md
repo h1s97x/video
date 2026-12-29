@@ -48,6 +48,10 @@ The format is based on Keep a Changelog.
 - 重叠字幕提前消失：`SubtitleTrack` 新增前缀最大结束时间数组，较晚开始的字幕结束后回退查找仍在覆盖当前时间的更早字幕，时间偏移换算同样遵守回退；补充 3 个重叠字幕单测。
 - 无 BOM 的 UTF-16 字幕乱码：`SubtitleDecoder` 按奇偶位 NUL 字节分布识别无 BOM 的 UTF-16LE / UTF-16BE，严格解码且排除含 NUL 字符的误判，奇数长度文件与 UTF-8 / GBK 中文不受影响；补充无 BOM 与奇数长度单测。
 - 文件大小进位后单位错误：`VideoFormatter.formatSize` 在四舍五入结果达到 1024 时进位到下一单位，`1048575` 字节显示为 `1 MB` 而不是 `1024 KB`；新增进位单测。
+- 倍速无穷值回退错误：`PlaybackSpeed.sanitize` 先夹紧到 0.5×–2.0× 再取最近档位，`+Infinity` / `-Infinity` / `Float.MAX_VALUE` 等输入不再误落到 0.5×，而是落到对应边界档位 2.0× / 0.5×；新增 3 个单测。
+- WebVTT 头部前有空行时首条字幕丢失：`VttParser` 跳过文件开头的空行后再识别 `WEBVTT` 头，头部与紧随其后的字幕之间没有空行时也能正确解析；新增 3 个单测。
+- 倍速持久化失败时当前播放被中断：`VideoViewModel.setSpeed` 与其他偏好写入一致改为容错处理，存储异常只忽略持久化、仍把新倍速应用到播放内核；字幕解码失败提示补充 UTF-16 编码说明，与 `SubtitleDecoder` 实际支持的 UTF-8 / UTF-16 / GBK 一致。
+- 纯逻辑层单测补齐：为 domain / data 层的解析器、编解码、手势换算、排序分组、时间轴、权限与缩略图缓存补齐边界 / 异常 / 空态用例（单测总数 221 → 297）。
 
 ## [0.0.1] - 2026-12-29
 
