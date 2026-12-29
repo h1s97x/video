@@ -50,10 +50,44 @@ class SubtitleTrackTest {
     fun overlapsPickLatestStartedCue() {
         val overlapping = SubtitleTrack(listOf(cue(0, 5_000, "前"), cue(2_000, 4_000, "后")))
         assertEquals("前", overlapping.cueAt(1_000)?.text)
-        // 时间重叠时以较晚开始的一条为准，其结束后不再回退到更早的字幕
+        // 时间重叠时以较晚开始的一条为准；它先结束后回退到仍在显示的更早字幕
         assertEquals("后", overlapping.cueAt(2_000)?.text)
         assertEquals("后", overlapping.cueAt(3_999)?.text)
-        assertNull(overlapping.cueAt(4_000))
+        assertEquals("前", overlapping.cueAt(4_000)?.text)
+        assertEquals("前", overlapping.cueAt(4_999)?.text)
+        assertNull(overlapping.cueAt(5_000))
+    }
+
+    @Test
+    fun overlappingEarlierCueStillEndedReturnsNull() {
+        // 较晚的一条结束后，更早的一条也已经结束 → 不应回退
+        val overlapping = SubtitleTrack(listOf(cue(0, 2_000, "前"), cue(1_000, 3_000, "后")))
+        assertEquals("前", overlapping.cueAt(500)?.text)
+        assertEquals("后", overlapping.cueAt(1_500)?.text)
+        assertEquals("后", overlapping.cueAt(2_500)?.text)
+        assertNull(overlapping.cueAt(3_000))
+    }
+
+    @Test
+    fun tripleOverlapFallsBackToLongestActiveCue() {
+        val stacked = SubtitleTrack(
+            listOf(
+                cue(0, 10_000, "底层"),
+                cue(1_000, 3_000, "中层"),
+                cue(2_000, 4_000, "顶层"),
+            ),
+        )
+        assertEquals("底层", stacked.cueAt(500)?.text)
+        assertEquals("中层", stacked.cueAt(1_500)?.text)
+        assertEquals("顶层", stacked.cueAt(2_500)?.text)
+        // 顶层 4 秒结束 → 中层 3 秒也已结束 → 回退到底层
+        assertEquals("底层", stacked.cueAt(4_000)?.text)
+        assertEquals("底层", stacked.cueAt(9_999)?.text)
+        assertNull(stacked.cueAt(10_000))
+        // 回退同样遵守偏移：6 秒查询扣除 2 秒偏移后是 4 秒，顶层已结束 → 回退到底层
+        assertEquals("底层", stacked.cueAt(6_000, offsetMs = 2_000L)?.text)
+        // 5 秒查询扣除 2 秒偏移后是 3 秒，顶层仍覆盖
+        assertEquals("顶层", stacked.cueAt(5_000, offsetMs = 2_000L)?.text)
     }
 
     @Test
