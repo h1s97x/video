@@ -23,9 +23,14 @@ object VttParser {
         }
 
         val lines = normalized.split('\n')
-        for ((index, line) in lines.withIndex()) {
-            // 头部 `WEBVTT` 行直接跳过（即使后面没有空行，也不影响第一条 cue）
-            if (index == 0 && line.trimStart().startsWith("WEBVTT", ignoreCase = true)) continue
+        var headerSkipped = false
+        for (line in lines) {
+            if (!headerSkipped) {
+                // 文件开头允许有空行；第一条非空行若是 WEBVTT 头则跳过（即使后面没有空行，也不影响第一条 cue）
+                if (line.isBlank()) continue
+                headerSkipped = true
+                if (line.trimStart().startsWith("WEBVTT", ignoreCase = true)) continue
+            }
             if (line.isBlank()) {
                 flush()
             } else {

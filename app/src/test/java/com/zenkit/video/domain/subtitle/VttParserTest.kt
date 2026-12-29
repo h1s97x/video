@@ -99,4 +99,30 @@ class VttParserTest {
         assertTrue(VttParser.parse("1\n00:00:01,000 --> 00:00:02,000\nSRT 内容").isNotEmpty())
         assertTrue(VttParser.parse("只是一段普通文字").isEmpty())
     }
+
+    @Test
+    fun headerToleratesLeadingBlankLinesAndAdjacentCue() {
+        val vtt = "\n\n  WEBVTT\n00:00:01.000 --> 00:00:02.000\n紧跟头部的字幕"
+        val cues = VttParser.parse(vtt)
+        assertEquals(1, cues.size)
+        assertEquals(listOf("紧跟头部的字幕"), cues[0].lines)
+        assertEquals(1_000L, cues[0].startMs)
+        assertEquals(2_000L, cues[0].endMs)
+    }
+
+    @Test
+    fun stripsDirectionalMarksAndHandlesCrOnlyLineEndings() {
+        val vtt = "WEBVTT\r\r00:00:01.000 --> 00:00:02.000\r&lrm;你好&rlm;\r"
+        val cues = VttParser.parse(vtt)
+        assertEquals(1, cues.size)
+        assertEquals("你好", cues[0].text)
+    }
+
+    @Test
+    fun cueTextWithoutBlankLineBeforeNextCueIdentifierStaysSeparate() {
+        val vtt = "WEBVTT\n\ncue-1\n00:00:01.000 --> 00:00:02.000\n第一条\n\ncue-2\n00:00:03.000 --> 00:00:04.000\n第二条\n\n"
+        val cues = VttParser.parse(vtt)
+        assertEquals(listOf("第一条", "第二条"), cues.map { it.text })
+        assertEquals(listOf(1_000L, 3_000L), cues.map { it.startMs })
+    }
 }
