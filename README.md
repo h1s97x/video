@@ -19,10 +19,10 @@ Android 原生本地视频播放器，简体中文界面，纯本地运行：不
 
 ## 安装与构建
 
-需要 JDK 17 与 Android SDK 36。依赖本地共享库 zenkit-common，构建前需先将其发布到本地 Maven 仓库或按项目配置传入其路径。
+需要 JDK 17 与 Android SDK 36。项目依赖共享库 `zenkit-common`（JitPack 坐标 `com.github.h1s97x:common:v0.1.0`，仓库 `https://jitpack.io`，首次解析需要联网）。如果本地有 zenkit-common 源码，可加 `-PzenkitCommonPath=<zenkit-common 路径>` 以源码方式一起构建。
 
 ```bash
-./gradlew :app:assembleDebug -PzenkitCommonPath=<zenkit-common 路径>
+./gradlew :app:assembleDebug
 ```
 
 构建产物位于 `app/build/outputs/apk/debug/app-debug.apk`，可通过 `adb install` 安装。单元测试使用 `./gradlew :app:testDebugUnitTest`。
