@@ -68,4 +68,21 @@ class SubtitleTrackTest {
         assertEquals("c499", big.cueAt(499_700)?.text)
         assertNull(big.cueAt(500_000))
     }
+
+    @Test
+    fun positiveOffsetDelaysAndNegativeOffsetAdvances() {
+        // 字幕延后 1 秒：原 1–3 秒的字幕在 2–4 秒显示
+        assertNull(track.cueAt(1_000, offsetMs = 1_000L))
+        assertEquals("a", track.cueAt(2_000, offsetMs = 1_000L)?.text)
+        assertEquals("a", track.cueAt(3_999, offsetMs = 1_000L)?.text)
+        assertNull(track.cueAt(4_000, offsetMs = 1_000L))
+        // 字幕提前 1 秒：原 4–6 秒的字幕在 3–5 秒显示；5 秒处已切到原 6–8 秒的下一条
+        assertEquals("b", track.cueAt(3_000, offsetMs = -1_000L)?.text)
+        assertEquals("b", track.cueAt(4_999, offsetMs = -1_000L)?.text)
+        assertEquals("c", track.cueAt(5_000, offsetMs = -1_000L)?.text)
+        assertNull(track.cueAt(7_000, offsetMs = -1_000L))
+        // 提前后调整时间为负的位置没有字幕
+        assertNull(track.cueAt(0, offsetMs = 1_000L))
+        assertNull(track.cueAt(900, offsetMs = -20_000L))
+    }
 }

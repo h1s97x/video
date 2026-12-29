@@ -38,4 +38,13 @@ class PermissionPolicyTest {
         assertTrue(PermissionPolicy.hasFullAccess(26, setOf(PermissionPolicy.READ_EXTERNAL_STORAGE)))
         assertFalse(PermissionPolicy.hasAccess(32, setOf(PermissionPolicy.READ_MEDIA_VIDEO)))
     }
+
+    @Test
+    fun notificationPermissionNeededOnAndroid13AndAboveOnly() {
+        assertTrue(PermissionPolicy.needsNotificationPermission(33, emptySet()))
+        assertTrue(PermissionPolicy.needsNotificationPermission(36, setOf(PermissionPolicy.READ_MEDIA_VIDEO)))
+        assertFalse(PermissionPolicy.needsNotificationPermission(33, setOf(PermissionPolicy.POST_NOTIFICATIONS)))
+        assertFalse(PermissionPolicy.needsNotificationPermission(32, emptySet()))
+        assertFalse(PermissionPolicy.needsNotificationPermission(26, emptySet()))
+    }
 }

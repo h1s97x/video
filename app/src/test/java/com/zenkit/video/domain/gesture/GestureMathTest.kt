@@ -108,4 +108,9 @@ class GestureMathTest {
         assertEquals("-12 秒", GestureMath.formatDelta(-12_000L))
         assertEquals("-0.5 秒", GestureMath.formatDelta(-500L))
     }
+
+    @Test
+    fun boostSpeedIsTwiceNormalSpeed() {
+        assertEquals(2.0f, GestureMath.BOOST_SPEED)
+    }
 }

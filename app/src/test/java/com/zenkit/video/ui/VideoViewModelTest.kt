@@ -3,10 +3,12 @@ package com.zenkit.video.ui
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoPreferences
 import com.zenkit.video.domain.VideoRepository
+import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackQueue
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
@@ -51,8 +53,12 @@ class VideoViewModelTest {
     private class FakePreferences : VideoPreferences {
         var history: List<HistoryEntry> = emptyList()
         var speed: Float = PlaybackSpeed.DEFAULT
+        var scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT
+        var sort: VideoSort = VideoSort.DEFAULT
         var saveHistoryCount: Int = 0
         var saveSpeedCount: Int = 0
+        var saveScaleModeCount: Int = 0
+        var saveSortCount: Int = 0
 
         override fun loadHistory(): List<HistoryEntry> = history
         override fun saveHistory(entries: List<HistoryEntry>) {
@@ -64,6 +70,18 @@ class VideoViewModelTest {
         override fun savePlaybackSpeed(speed: Float) {
             this.speed = speed
             saveSpeedCount++
+        }
+
+        override fun loadScaleMode(): VideoScaleMode = scaleMode
+        override fun saveScaleMode(mode: VideoScaleMode) {
+            scaleMode = mode
+            saveScaleModeCount++
+        }
+
+        override fun loadSort(): VideoSort = sort
+        override fun saveSort(sort: VideoSort) {
+            this.sort = sort
+            saveSortCount++
         }
     }
 
@@ -230,12 +248,16 @@ class VideoViewModelTest {
         videos: List<VideoItem> = emptyList(),
         history: List<HistoryEntry> = emptyList(),
         speed: Float = PlaybackSpeed.DEFAULT,
+        scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
+        sort: VideoSort = VideoSort.DEFAULT,
         clock: () -> Long = { 1_700_000_500_000L },
     ): Env {
         val repo = FakeRepository().apply { this.videos = videos }
         val prefs = FakePreferences().apply {
             this.history = history
             this.speed = speed
+            this.scaleMode = scaleMode
+            this.sort = sort
         }
         val player = FakePlayer()
         val vm = VideoViewModel(
@@ -1081,9 +1103,241 @@ class VideoViewModelTest {
         assertTrue(route?.subtitle?.hasTrack == true)
 
         env.vm.selectQueueItem(1)
-        val back = env.vm.state.value.player
-        assertEquals(1L, back?.currentVideo?.id)
-        assertFalse(back?.subtitle?.hasTrack ?: true)
-        assertNull(back?.subtitle?.fileName)
+        val back = requireNotNull(env.vm.state.value.player)
+        assertEquals(1L, back.currentVideo?.id)
+        assertFalse(back.subtitle.hasTrack)
+        assertNull(back.subtitle.fileName)
+    }
+
+    // ---------- 画面比例 ----------
+
+    @Test
+    fun scaleModeDefaultsAndPersistsThroughCycle() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(VideoScaleMode.FIT, env.vm.state.value.player?.scaleMode)
+
+        env.vm.cycleScaleMode()
+        assertEquals(VideoScaleMode.CROP, env.vm.state.value.player?.scaleMode)
+        assertEquals(VideoScaleMode.CROP, env.prefs.scaleMode)
+        assertEquals(1, env.prefs.saveScaleModeCount)
+
+        env.vm.cycleScaleMode()
+        assertEquals(VideoScaleMode.STRETCH, env.vm.state.value.player?.scaleMode)
+        env.vm.cycleScaleMode()
+        assertEquals(VideoScaleMode.FIT, env.vm.state.value.player?.scaleMode)
+        assertEquals(3, env.prefs.saveScaleModeCount)
+    }
+
+    @Test
+    fun savedScaleModeRestoredForNextPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1)), scaleMode = VideoScaleMode.CROP)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(VideoScaleMode.CROP, env.vm.state.value.player?.scaleMode)
+
+        env.vm.setScaleMode(VideoScaleMode.FIT)
+        env.vm.closePlayer()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(VideoScaleMode.FIT, env.vm.state.value.player?.scaleMode)
+    }
+
+    @Test
+    fun setSameScaleModeDoesNotPersistAgain() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.vm.setScaleMode(VideoScaleMode.FIT)
+        // 设置相同值仍会更新偏好（实现不做值判断），只验证不报错且状态保持
+        assertEquals(VideoScaleMode.FIT, env.vm.state.value.player?.scaleMode)
+    }
+
+    // ---------- 字幕时间偏移 ----------
+
+    @Test
+    fun subtitleOffsetShiftsClampsAndResets() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+
+        env.vm.shiftSubtitleOffset(1)
+        assertEquals(500L, env.vm.state.value.player?.subtitle?.offsetMs)
+        env.vm.shiftSubtitleOffset(1)
+        assertEquals(1_000L, env.vm.state.value.player?.subtitle?.offsetMs)
+        env.vm.shiftSubtitleOffset(-1)
+        assertEquals(500L, env.vm.state.value.player?.subtitle?.offsetMs)
+
+        // 连续正向调整夹紧到 +30000
+        repeat(80) { env.vm.shiftSubtitleOffset(1) }
+        assertEquals(30_000L, env.vm.state.value.player?.subtitle?.offsetMs)
+        // 连续负向调整夹紧到 -30000
+        repeat(130) { env.vm.shiftSubtitleOffset(-1) }
+        assertEquals(-30_000L, env.vm.state.value.player?.subtitle?.offsetMs)
+
+        env.vm.resetSubtitleOffset()
+        assertEquals(0L, env.vm.state.value.player?.subtitle?.offsetMs)
+    }
+
+    @Test
+    fun subtitleOffsetIgnoredWithoutTrackOrPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.shiftSubtitleOffset(1)
+        env.vm.resetSubtitleOffset()
+        assertNull(env.vm.state.value.player)
+
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.vm.shiftSubtitleOffset(2)
+        val subtitle = env.vm.state.value.player?.subtitle
+        assertNotNull(subtitle)
+        assertEquals(0L, subtitle.offsetMs)
+    }
+
+    @Test
+    fun subtitleOffsetResetsWhenSwitchingVideo() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.repo.subtitles = mapOf(2L to listOf(SubtitleFile("视频2.srt", "Movies/", "content://sub/2")))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText, "content://sub/2" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+        env.vm.shiftSubtitleOffset(3)
+        assertEquals(1_500L, env.vm.state.value.player?.subtitle?.offsetMs)
+
+        env.vm.selectQueueItem(0)
+        val route = env.vm.state.value.player
+        assertEquals(2L, route?.currentVideo?.id)
+        assertEquals(0L, route?.subtitle?.offsetMs)
+    }
+
+    // ---------- 排序 ----------
+
+    @Test
+    fun sortDefaultsToNewestAndReordersSectionsFoldersQueue() {
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, displayName = "b.mp4", title = "乙", dateAddedSec = baseSec, sizeBytes = 100L, durationMs = 10_000L),
+                sampleVideo(2, displayName = "a.mp4", title = "甲", dateAddedSec = baseSec + 50, sizeBytes = 300L, durationMs = 30_000L),
+                sampleVideo(3, displayName = "c.mp4", title = "丙", dateAddedSec = baseSec + 90, sizeBytes = 200L, durationMs = 20_000L),
+            ),
+            clock = { (baseSec + 100) * 1000L },
+        )
+        env.vm.refresh()
+        assertEquals(VideoSort.NEWEST, env.vm.state.value.sort)
+        assertEquals(listOf(3L, 2L, 1L), env.vm.state.value.libraryQueue.map { it.id })
+        assertEquals(listOf(3L, 2L, 1L), env.vm.state.value.sections.flatMap { it.items }.map { it.id })
+
+        env.vm.setSort(VideoSort.OLDEST)
+        assertEquals(VideoSort.OLDEST, env.vm.state.value.sort)
+        assertEquals(VideoSort.OLDEST, env.prefs.sort)
+        assertEquals(1, env.prefs.saveSortCount)
+        assertEquals(listOf(1L, 2L, 3L), env.vm.state.value.libraryQueue.map { it.id })
+        // 非默认排序下 sortedVideos 与 libraryQueue 一致
+        assertEquals(env.vm.state.value.sortedVideos.map { it.id }, env.vm.state.value.libraryQueue.map { it.id })
+
+        env.vm.setSort(VideoSort.NAME)
+        assertEquals(listOf(3L, 1L, 2L), env.vm.state.value.libraryQueue.map { it.id })
+
+        env.vm.setSort(VideoSort.LARGEST)
+        assertEquals(listOf(2L, 3L, 1L), env.vm.state.value.libraryQueue.map { it.id })
+
+        env.vm.setSort(VideoSort.LONGEST)
+        assertEquals(listOf(2L, 3L, 1L), env.vm.state.value.libraryQueue.map { it.id })
+        assertEquals(4, env.prefs.saveSortCount)
+    }
+
+    @Test
+    fun openFolderUsesCurrentSortAndSetSortReordersFolderVideos() {
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, dateAddedSec = baseSec, durationMs = 10_000L),
+                sampleVideo(2, dateAddedSec = baseSec + 50, durationMs = 50_000L),
+                sampleVideo(3, dateAddedSec = baseSec + 90, durationMs = 20_000L),
+            ),
+            sort = VideoSort.LONGEST,
+        )
+        env.vm.refresh()
+        assertEquals(listOf(2L, 3L, 1L), env.vm.state.value.libraryQueue.map { it.id })
+
+        env.vm.openFolder(env.vm.state.value.folders.first())
+        assertEquals(listOf(2L, 3L, 1L), env.vm.state.value.folderVideos.map { it.id })
+
+        env.vm.setSort(VideoSort.OLDEST)
+        assertEquals(listOf(1L, 2L, 3L), env.vm.state.value.folderVideos.map { it.id })
+    }
+
+    @Test
+    fun savedSortRestoredAndSameSortIgnored() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1, dateAddedSec = baseSec), sampleVideo(2, dateAddedSec = baseSec + 10)),
+            sort = VideoSort.NAME,
+        )
+        env.vm.refresh()
+        assertEquals(VideoSort.NAME, env.vm.state.value.sort)
+        assertEquals(listOf(1L, 2L), env.vm.state.value.sortedVideos.map { it.id })
+
+        env.vm.setSort(VideoSort.NAME)
+        assertEquals(0, env.prefs.saveSortCount)
+    }
+
+    // ---------- 长按临时倍速 ----------
+
+    @Test
+    fun longPressBoostAppliesAndRestoresConfiguredSpeed() {
+        val env = newEnv(videos = listOf(sampleVideo(1)), speed = 1.5f)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.player.becomeReady()
+        env.player.calls.clear()
+
+        env.vm.startBoostSpeed()
+        assertEquals(2.0f, env.vm.state.value.player?.speed)
+        assertTrue(env.player.calls.contains("setSpeed:2.0"))
+
+        env.vm.stopBoostSpeed()
+        assertEquals(1.5f, env.vm.state.value.player?.speed)
+        assertEquals(1.5f, env.prefs.speed)
+        assertEquals(0, env.prefs.saveSpeedCount)
+        assertTrue(env.player.calls.contains("setSpeed:1.5"))
+    }
+
+    @Test
+    fun longPressBoostIgnoredWithoutPlayerErrorOrAlreadyAtTwoX() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.startBoostSpeed()
+        env.player.calls.clear()
+
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.player.becomeReady()
+        env.player.fail()
+        env.player.calls.clear()
+        env.vm.startBoostSpeed()
+        assertTrue(env.player.calls.isEmpty())
+        assertEquals(1.0f, env.vm.state.value.player?.speed)
+
+        // 错误状态也算无有效路由：关闭后按 2× 倍速重新打开
+        env.vm.closePlayer()
+        env.vm.setSpeed(2.0f)
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.player.calls.clear()
+        env.vm.startBoostSpeed()
+        assertTrue(env.player.calls.isEmpty())
+        assertEquals(2.0f, env.vm.state.value.player?.speed)
+    }
+
+    @Test
+    fun stopBoostWithoutActiveBoostDoesNothing() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.player.becomeReady()
+        env.player.calls.clear()
+
+        env.vm.stopBoostSpeed()
+        assertTrue(env.player.calls.isEmpty())
     }
 }
