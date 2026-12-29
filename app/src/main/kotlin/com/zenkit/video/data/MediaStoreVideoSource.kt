@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoRepository
+import com.zenkit.video.domain.VideoVisibility
 import com.zenkit.video.domain.subtitle.SidecarQuery
 import com.zenkit.video.domain.subtitle.SubtitleDecoder
 import com.zenkit.video.domain.subtitle.SubtitleFile
@@ -44,7 +45,7 @@ class MediaStoreVideoSource(
                 return emptyList()
             }
         } ?: return emptyList()
-        return cursor.use { readVideos(it) }
+        return cursor.use { VideoVisibility.filterVisible(readVideos(it)) }
     }
 
     private fun baseVideoProjection(): Array<String> {
