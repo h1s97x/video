@@ -10,11 +10,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.playback.PlaybackQueue
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.playback.VideoScaleMode
 
 /**
  * 基于 Media3 ExoPlayer 的播放内核（支持后台播放，由 [PlaybackService] 提供前台服务、媒体会话与通知栏控制）。
@@ -33,6 +35,7 @@ class ExoPlayerVideoPlayer(
     private var snapshotState = PlayerSnapshot()
     private val listeners = mutableListOf<(PlayerSnapshot) -> Unit>()
     private var serviceStarted = false
+    private var videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
 
     override val snapshot: PlayerSnapshot get() = snapshotState
 
@@ -54,9 +57,21 @@ class ExoPlayerVideoPlayer(
         }
     }
 
+    override fun setVideoScalingMode(mode: VideoScaleMode) {
+        videoScalingMode = when (mode) {
+            VideoScaleMode.FIT -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            VideoScaleMode.CROP -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROP
+            VideoScaleMode.STRETCH -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_STRETCH
+        }
+        player?.setVideoScalingMode(videoScalingMode)
+    }
+
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
-        val exo = ExoPlayer.Builder(appContext).build()
+        // 硬解失败（设备解码器不支持或初始化异常）时自动回退到软件解码器
+        val renderersFactory = DefaultRenderersFactory(appContext).setEnableDecoderFallback(true)
+        val exo = ExoPlayer.Builder(appContext, renderersFactory).build()
+        exo.setVideoScalingMode(videoScalingMode)
         val attributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)

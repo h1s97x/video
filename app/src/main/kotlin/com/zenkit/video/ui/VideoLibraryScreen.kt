@@ -32,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.zenkit.video.domain.VideoFolder
 import com.zenkit.video.domain.VideoFormatter
 import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.ui.components.DayHeader
 import com.zenkit.video.ui.components.EmptyState
@@ -96,6 +99,7 @@ fun VideoLibraryScreen(
     onSelectTab: (VideoTab) -> Unit,
     onOpenFolder: (VideoFolder) -> Unit,
     onCloseFolder: () -> Unit,
+    onSelectSort: (VideoSort) -> Unit,
     onPlay: (queue: List<VideoItem>, startVideoId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -198,6 +202,7 @@ fun VideoLibraryScreen(
                     onRefresh = onRefresh,
                     onSearch = onToggleSearch,
                     onSelectTab = onSelectTab,
+                    onSelectSort = onSelectSort,
                 )
             }
         }
@@ -234,7 +239,7 @@ fun VideoLibraryScreen(
                         state = state,
                         historyById = historyById,
                         listState = allListState,
-                        onPlay = { video -> onPlay(state.timelineQueue, video.id) },
+                        onPlay = { video -> onPlay(state.libraryQueue, video.id) },
                     )
                     VideoTab.FOLDERS -> FoldersTabContent(
                         state = state,
@@ -312,7 +317,9 @@ private fun LibraryHeader(
     onRefresh: () -> Unit,
     onSearch: () -> Unit,
     onSelectTab: (VideoTab) -> Unit,
+    onSelectSort: (VideoSort) -> Unit,
 ) {
+    var sortMenuOpen by remember { mutableStateOf(false) }
     val palette = LocalVideoPalette.current
     val subtitle = when {
         state.loading && !state.scanned -> "正在读取…"
@@ -372,6 +379,33 @@ private fun LibraryHeader(
                     selected = state.tab == tab,
                     onClick = { onSelectTab(tab) },
                 )
+            }
+            Box {
+                FilterPill(
+                    text = "排序 · ${state.sort.label}",
+                    selected = state.sort != VideoSort.DEFAULT,
+                    onClick = { sortMenuOpen = true },
+                )
+                DropdownMenu(
+                    expanded = sortMenuOpen,
+                    onDismissRequest = { sortMenuOpen = false },
+                    containerColor = palette.surfaceHigh,
+                ) {
+                    VideoSort.entries.forEach { sort ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = sort.label,
+                                    color = if (sort == state.sort) palette.accent else palette.text,
+                                )
+                            },
+                            onClick = {
+                                sortMenuOpen = false
+                                onSelectSort(sort)
+                            },
+                        )
+                    }
+                }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -555,18 +589,32 @@ private fun AllTabContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        state.sections.forEach { section ->
-            item(key = "day-${section.epochDay}") {
-                DayHeader(title = section.title, count = section.items.size)
+        if (state.sort.isTimeline) {
+            state.sections.forEach { section ->
+                item(key = "day-${section.epochDay}") {
+                    DayHeader(title = section.title, count = section.items.size)
+                }
+                items(items = section.items, key = { it.id }) { video ->
+                    VideoCard(
+                        video = video,
+                        progress = historyById[video.id],
+                        onClick = { onPlay(video) },
+                        modifier = Modifier
+                            .animateItem()
+                            .staggeredAppear(index = indexById[video.id] ?: 0, key = video.id),
+                    )
+                }
             }
-            items(items = section.items, key = { it.id }) { video ->
+        } else {
+            // 非默认排序：按所选排序方式扁平展示（不再按日期分组）
+            itemsIndexed(items = state.sortedVideos, key = { _, video -> video.id }) { index, video ->
                 VideoCard(
                     video = video,
                     progress = historyById[video.id],
                     onClick = { onPlay(video) },
                     modifier = Modifier
                         .animateItem()
-                        .staggeredAppear(index = indexById[video.id] ?: 0, key = video.id),
+                        .staggeredAppear(index = index, key = video.id),
                 )
             }
         }

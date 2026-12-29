@@ -7,13 +7,18 @@ import com.zenkit.video.domain.VideoFolderGrouper
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoPreferences
 import com.zenkit.video.domain.VideoRepository
+import com.zenkit.video.domain.VideoSort
+import com.zenkit.video.domain.VideoSorter
 import com.zenkit.video.domain.VideoTimeline
+import com.zenkit.video.domain.gesture.GestureMath
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.ResumePolicy
-import com.zenkit.video.domain.subtitle.SubtitleParser
+import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleCue
+import com.zenkit.video.domain.subtitle.SubtitleOffset
+import com.zenkit.video.domain.subtitle.SubtitleParser
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
 import com.zenkit.video.playback.VideoPlayer
@@ -56,7 +61,16 @@ class VideoViewModel(
     private var playbackSpeed: Float =
         PlaybackSpeed.sanitize(runCatching { preferences.loadPlaybackSpeed() }.getOrDefault(PlaybackSpeed.DEFAULT))
 
-    private val _state = MutableStateFlow(VideoUiState(history = initialHistory))
+    private var scaleMode: VideoScaleMode =
+        runCatching { preferences.loadScaleMode() }.getOrDefault(VideoScaleMode.DEFAULT)
+
+    /** 长按临时倍速是否生效；生效时松开要恢复 [playbackSpeed]。 */
+    private var boostActive: Boolean = false
+
+    private val initialSort: VideoSort =
+        runCatching { preferences.loadSort() }.getOrDefault(VideoSort.DEFAULT)
+
+    private val _state = MutableStateFlow(VideoUiState(history = initialHistory, sort = initialSort))
     val state: StateFlow<VideoUiState> = _state.asStateFlow()
 
     private var loadJob: Job? = null
@@ -100,8 +114,9 @@ class VideoViewModel(
                         sections = VideoTimeline.group(items, zone, clock()),
                         folders = VideoFolderGrouper.group(items),
                         recent = recentOf(items, s.history),
-                        folderVideos = s.folderOpen?.let { route -> VideoFolderGrouper.videosIn(items, route.folderKey) }
-                            ?: emptyList(),
+                        folderVideos = s.folderOpen?.let { route ->
+                            VideoSorter.sort(VideoFolderGrouper.videosIn(items, route.folderKey), s.sort)
+                        } ?: emptyList(),
                     )
                 }
             }
@@ -131,13 +146,27 @@ class VideoViewModel(
         _state.update { s ->
             s.copy(
                 folderOpen = FolderRoute(folder.key, folder.name),
-                folderVideos = VideoFolderGrouper.videosIn(s.videos, folder.key),
+                folderVideos = VideoSorter.sort(VideoFolderGrouper.videosIn(s.videos, folder.key), s.sort),
             )
         }
     }
 
     fun closeFolder() {
         _state.update { it.copy(folderOpen = null, folderVideos = emptyList()) }
+    }
+
+    /** 切换视频库排序方式并持久化；当前打开的目录详情列表同步重排。 */
+    fun setSort(sort: VideoSort) {
+        if (_state.value.sort == sort) return
+        _state.update { s ->
+            s.copy(
+                sort = sort,
+                folderVideos = s.folderOpen?.let { route ->
+                    VideoSorter.sort(VideoFolderGrouper.videosIn(s.videos, route.folderKey), sort)
+                } ?: emptyList(),
+            )
+        }
+        runCatching { preferences.saveSort(sort) }
     }
 
     // ---------- 播放器 ----------
@@ -150,6 +179,7 @@ class VideoViewModel(
         if (queue.isEmpty()) return
         val index = queue.indexOfFirst { it.id == startVideoId }.let { if (it < 0) 0 else it }
         appliedVideoId = -1L
+        boostActive = false
         player.play(queue, index, playbackSpeed)
     }
 
@@ -159,6 +189,7 @@ class VideoViewModel(
         subtitleJob?.cancel()
         appliedVideoId = -1L
         finishedRecordedForId = -1L
+        boostActive = false
         _state.update { it.copy(player = null) }
         player.stop()
     }
@@ -237,6 +268,35 @@ class VideoViewModel(
     fun cycleRepeat() {
         val current = _state.value.player?.repeatMode ?: player.snapshot.repeatMode
         player.setRepeatMode(current.next())
+    }
+
+    /** 长按屏幕临时切到 2× 倍速（不修改并持久化用户倍速设置）。 */
+    fun startBoostSpeed() {
+        val route = _state.value.player ?: return
+        if (route.error != null || route.speed >= GestureMath.BOOST_SPEED) return
+        boostActive = true
+        player.setSpeed(GestureMath.BOOST_SPEED)
+    }
+
+    /** 松开长按：恢复用户设置的倍速。 */
+    fun stopBoostSpeed() {
+        if (!boostActive) return
+        boostActive = false
+        player.setSpeed(playbackSpeed)
+    }
+
+    /** 切换画面比例模式（原始 → 裁剪 → 铺满）并持久化。 */
+    fun cycleScaleMode() {
+        setScaleMode(scaleMode.next())
+    }
+
+    fun setScaleMode(mode: VideoScaleMode) {
+        scaleMode = mode
+        runCatching { preferences.saveScaleMode(mode) }
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(scaleMode = mode))
+        }
     }
 
     // ---------- 字幕 ----------
@@ -318,6 +378,30 @@ class VideoViewModel(
 
     private fun setSubtitleState(subtitle: SubtitleState) {
         _state.update { s -> s.copy(player = s.player?.copy(subtitle = subtitle)) }
+    }
+
+    /** 调整字幕时间偏移（[steps] 个 0.5 秒步进：正数延后、负数提前）；没有字幕时忽略。 */
+    fun shiftSubtitleOffset(steps: Int) {
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            val subtitle = route.subtitle
+            if (!subtitle.hasTrack) return@update s
+            s.copy(
+                player = route.copy(
+                    subtitle = subtitle.copy(offsetMs = SubtitleOffset.shift(subtitle.offsetMs, steps)),
+                ),
+            )
+        }
+    }
+
+    /** 字幕时间偏移归零。 */
+    fun resetSubtitleOffset() {
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            val subtitle = route.subtitle
+            if (!subtitle.hasTrack || subtitle.offsetMs == SubtitleOffset.DEFAULT_MS) return@update s
+            s.copy(player = route.copy(subtitle = subtitle.copy(offsetMs = SubtitleOffset.DEFAULT_MS)))
+        }
     }
 
     // ---------- 历史与位置持久化 ----------
@@ -446,6 +530,7 @@ class VideoViewModel(
             error = snapshot.error,
             resumeFromMs = resumeFromMs,
             subtitle = subtitle,
+            scaleMode = scaleMode,
         )
         _state.update { it.copy(player = route) }
 

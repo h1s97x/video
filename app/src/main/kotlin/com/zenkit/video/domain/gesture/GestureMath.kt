@@ -21,6 +21,9 @@ object GestureMath {
     const val DEFAULT_SEEK_RANGE_MS = 60_000L
     const val BRIGHTNESS_MIN = 0.01f
 
+    /** 长按屏幕时的临时倍速（松开后恢复到用户设置的倍速）。 */
+    const val BOOST_SPEED = 2.0f
+
     /** 单击落点：左右各 30% 区域为快退 / 快进，中间 40% 为播放暂停。 */
     fun tapZone(x: Float, width: Float): TapZone = when {
         width <= 0f -> TapZone.CENTER

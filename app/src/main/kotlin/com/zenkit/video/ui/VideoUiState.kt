@@ -4,10 +4,13 @@ import com.zenkit.video.domain.DateSection
 import com.zenkit.video.domain.VideoFolder
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoSearch
+import com.zenkit.video.domain.VideoSort
+import com.zenkit.video.domain.VideoSorter
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleCue
 import com.zenkit.video.playback.PlaybackPhase
 
@@ -31,6 +34,8 @@ data class SubtitleState(
     val fileName: String? = null,
     val autoDetected: Boolean = false,
     val loading: Boolean = false,
+    /** 字幕时间偏移（毫秒）：正值延后、负值提前，由 [com.zenkit.video.domain.subtitle.SubtitleOffset] 约束。 */
+    val offsetMs: Long = 0L,
 ) {
     val hasTrack: Boolean get() = cues.isNotEmpty()
 }
@@ -48,6 +53,7 @@ data class PlayerRoute(
     val error: String? = null,
     val resumeFromMs: Long = 0L,
     val subtitle: SubtitleState = SubtitleState(),
+    val scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
 ) {
     val currentVideo: VideoItem? get() = queue.getOrNull(index)
     val hasQueue: Boolean get() = currentVideo != null
@@ -68,6 +74,7 @@ data class VideoUiState(
     val query: String = "",
     val folderOpen: FolderRoute? = null,
     val folderVideos: List<VideoItem> = emptyList(),
+    val sort: VideoSort = VideoSort.DEFAULT,
     val player: PlayerRoute? = null,
     val error: String? = null,
 ) {
@@ -78,6 +85,14 @@ data class VideoUiState(
     /** 全部页签的显示队列：与时间线展示顺序一致。 */
     val timelineQueue: List<VideoItem>
         get() = sections.flatMap { it.items }
+
+    /** 按当前排序方式排好的扁平列表（「最新」以外排序用于全部页签的扁平展示）。 */
+    val sortedVideos: List<VideoItem>
+        get() = VideoSorter.sort(videos, sort)
+
+    /** 全部页签的播放队列：默认按时间线，切换排序后与展示顺序一致。 */
+    val libraryQueue: List<VideoItem>
+        get() = if (sort.isTimeline) timelineQueue else sortedVideos
 }
 
 /** 把播放历史与当前视频列表对齐成「最近播放」：没有对应视频的记录跳过，按最近播放倒序。 */

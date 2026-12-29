@@ -2,11 +2,13 @@ package com.zenkit.video.data
 
 import android.content.Context
 import com.zenkit.video.domain.VideoPreferences
+import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.playback.HistoryCodec
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.VideoScaleMode
 
-/** 播放历史与倍速设置的 SharedPreferences 持久化（键：`video_prefs` / `history` / `playback_speed`）。 */
+/** 播放历史、倍速、画面缩放与视频库排序的 SharedPreferences 持久化。 */
 class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -25,9 +27,25 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         prefs.edit().putFloat(KEY_PLAYBACK_SPEED, PlaybackSpeed.sanitize(speed)).apply()
     }
 
+    override fun loadScaleMode(): VideoScaleMode =
+        VideoScaleMode.fromStored(prefs.getInt(KEY_SCALE_MODE, VideoScaleMode.DEFAULT.ordinal))
+
+    override fun saveScaleMode(mode: VideoScaleMode) {
+        prefs.edit().putInt(KEY_SCALE_MODE, mode.ordinal).apply()
+    }
+
+    override fun loadSort(): VideoSort =
+        VideoSort.fromStored(prefs.getInt(KEY_SORT, VideoSort.DEFAULT.ordinal))
+
+    override fun saveSort(sort: VideoSort) {
+        prefs.edit().putInt(KEY_SORT, sort.ordinal).apply()
+    }
+
     companion object {
         const val PREFS_NAME = "video_prefs"
         const val KEY_HISTORY = "history"
         const val KEY_PLAYBACK_SPEED = "playback_speed"
+        const val KEY_SCALE_MODE = "scale_mode"
+        const val KEY_SORT = "sort"
     }
 }

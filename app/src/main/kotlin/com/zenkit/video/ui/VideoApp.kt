@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +116,21 @@ private fun VideoContent(
         if (granted) viewModel.refresh()
     }
 
+    // Android 13+ 首次进入播放器时主动申请通知权限（后台播放的媒体控制通知需要）
+    var askedNotification by rememberSaveable { mutableStateOf(false) }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+    val playerActive = state.player != null
+    LaunchedEffect(granted, playerActive) {
+        if (granted && playerActive && !askedNotification &&
+            PermissionPolicy.needsNotificationPermission(Build.VERSION.SDK_INT, grantedPermissions(context))
+        ) {
+            askedNotification = true
+            runCatching { notificationLauncher.launch(PermissionPolicy.POST_NOTIFICATIONS) }
+        }
+    }
+
     // 操作失败等提示统一走 Snackbar
     LaunchedEffect(state.error) {
         val message = state.error
@@ -162,6 +178,7 @@ private fun VideoContent(
                             onSelectTab = viewModel::selectTab,
                             onOpenFolder = viewModel::openFolder,
                             onCloseFolder = viewModel::closeFolder,
+                            onSelectSort = viewModel::setSort,
                             onPlay = viewModel::openPlayer,
                         )
                     }
@@ -228,6 +245,15 @@ private fun hasVideoAccess(context: Context): Boolean {
     }.toSet()
     return PermissionPolicy.hasAccess(sdkInt, grantedNow)
 }
+
+private fun grantedPermissions(context: Context): Set<String> = listOf(
+    PermissionPolicy.READ_MEDIA_VIDEO,
+    PermissionPolicy.READ_MEDIA_VISUAL_USER_SELECTED,
+    PermissionPolicy.READ_EXTERNAL_STORAGE,
+    PermissionPolicy.POST_NOTIFICATIONS,
+).filter { permission ->
+    runCatching { context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+}.toSet()
 
 private fun openAppSettings(context: Context) {
     val intent = Intent(

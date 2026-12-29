@@ -109,6 +109,8 @@ import com.zenkit.video.domain.gesture.GestureMode
 import com.zenkit.video.domain.gesture.TapZone
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleOffset
 import com.zenkit.video.domain.subtitle.SubtitleTrack
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.VideoSurfaceHost
@@ -132,9 +134,9 @@ private data class PlayerHud(val icon: ImageVector?, val label: String, val frac
 /**
  * 全屏播放器：
  * - 黑底 + 按视频宽高比自适应的 SurfaceView，控制层全部自绘（无 media3-ui）
- * - 手势：单击显隐控制、双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停；
+ * - 手势：单击显隐控制、双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停、长按 2 倍速；
  *   横滑调进度、左半屏竖滑调亮度、右半屏竖滑调音量
- * - 底部控制：进度条、倍速、循环模式、字幕、播放队列；字幕外挂 SRT 叠加显示
+ * - 底部控制：进度条、倍速、画面比例、循环模式、字幕、播放队列；字幕外挂 SRT 叠加显示，可调时间偏移
  * - 进入播放器隐藏系统栏并保持常亮，退出时恢复亮度、系统栏与竖屏方向
  * - 画中画（inPip）：隐藏控制层、手势与提示，只保留画面与字幕；退出小窗恢复控制层
  */
@@ -167,6 +169,7 @@ fun PlayerScreen(
     var hud by remember { mutableStateOf<PlayerHud?>(null) }
     var dragMode by remember { mutableStateOf(GestureMode.NONE) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var longPressActive by remember { mutableStateOf(false) }
 
     // 手势拖动过程中的临时值
     var startX by remember { mutableFloatStateOf(0f) }
@@ -188,17 +191,19 @@ fun PlayerScreen(
         }
     }
 
-    // 播放中 3.5 秒无操作自动隐藏控制层；暂停 / 拖动 / 弹窗 / 播完时保持显示
-    LaunchedEffect(controlsVisible, route.isPlaying, route.phase, dragMode, sheet) {
-        if (controlsVisible && route.isPlaying && route.phase == PlaybackPhase.READY && dragMode == GestureMode.NONE && sheet == null) {
+    // 播放中 3.5 秒无操作自动隐藏控制层；暂停 / 拖动 / 长按倍速 / 弹窗 / 播完时保持显示
+    LaunchedEffect(controlsVisible, route.isPlaying, route.phase, dragMode, sheet, longPressActive) {
+        if (controlsVisible && route.isPlaying && route.phase == PlaybackPhase.READY &&
+            dragMode == GestureMode.NONE && sheet == null && !longPressActive
+        ) {
             delay(3500L)
             controlsVisible = false
         }
     }
 
-    // HUD 短暂显示后自动消失；仍在拖动时不隐藏，松手后再开始计时
-    LaunchedEffect(hud, dragMode) {
-        if (hud != null && dragMode == GestureMode.NONE) {
+    // HUD 短暂显示后自动消失；仍在拖动或长按倍速时不隐藏，松手后再开始计时
+    LaunchedEffect(hud, dragMode, longPressActive) {
+        if (hud != null && dragMode == GestureMode.NONE && !longPressActive) {
             delay(1100L)
             hud = null
         }
@@ -214,10 +219,16 @@ fun PlayerScreen(
             hud = null
             dragMode = GestureMode.NONE
             dragFraction = null
+            longPressActive = false
             controlsVisible = false
         } else {
             controlsVisible = true
         }
+    }
+
+    // 画面比例变化时同步给播放内核（SurfaceView 的缩放方式由 ExoPlayer 处理）
+    LaunchedEffect(route.scaleMode) {
+        surfaceHost.setVideoScalingMode(route.scaleMode)
     }
 
     // 续播提示约 5 秒后自动收起
@@ -290,14 +301,14 @@ fun PlayerScreen(
         hud = PlayerHud(null, if (isLandscape) "已切换为竖屏" else "已切换为横屏", null)
     }
 
-    // 当前字幕条目
+    // 当前字幕条目（按时间偏移换算）
     val subtitle = route.subtitle
     val track = remember(subtitle.cues) { SubtitleTrack(subtitle.cues) }
-    val cue = if (subtitle.hasTrack && subtitle.visible) track.cueAt(positionMs) else null
+    val cue = if (subtitle.hasTrack && subtitle.visible) track.cueAt(positionMs, subtitle.offsetMs) else null
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        // 1. 画面：按视频宽高比居中自适应
-        VideoSurfaceStage(aspect = route.videoAspect, host = surfaceHost)
+        // 1. 画面：原始 / 裁剪 / 铺满由 ExoPlayer 的缩放模式处理
+        VideoSurfaceStage(aspect = route.videoAspect, scaleMode = route.scaleMode, host = surfaceHost)
 
         // 2. 手势层（铺满全屏；画中画小窗不接收手势）
         if (!inPip) {
@@ -308,6 +319,28 @@ fun PlayerScreen(
                     detectTapGestures(
                         onTap = {
                             controlsVisible = if (currentRoute.isPlaying) !controlsVisible else true
+                        },
+                        onLongPress = {
+                            val routeNow = currentRoute
+                            if (routeNow.error == null && routeNow.isPlaying &&
+                                routeNow.phase == PlaybackPhase.READY && routeNow.speed < GestureMath.BOOST_SPEED
+                            ) {
+                                haptics.tick()
+                                longPressActive = true
+                                viewModel.startBoostSpeed()
+                                hud = PlayerHud(null, "${PlaybackSpeed.label(GestureMath.BOOST_SPEED)} 倍速播放中", null)
+                            }
+                        },
+                        onPress = {
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                if (longPressActive) {
+                                    longPressActive = false
+                                    viewModel.stopBoostSpeed()
+                                    hud = null
+                                }
+                            }
                         },
                         onDoubleTap = { offset ->
                             val widthPx = size.width.toFloat().coerceAtLeast(1f)
@@ -673,8 +706,18 @@ fun PlayerScreen(
                     GlassChip(
                         text = PlaybackSpeed.label(route.speed),
                         icon = null,
-                        active = route.speed != PlaybackSpeed.DEFAULT,
+                        active = route.speed != PlaybackSpeed.DEFAULT || longPressActive,
                         onClick = { sheet = PlayerSheet.SPEED },
+                    )
+                    GlassChip(
+                        text = "画面 ${route.scaleMode.label}",
+                        icon = null,
+                        active = route.scaleMode != VideoScaleMode.DEFAULT,
+                        onClick = {
+                            val next = route.scaleMode.next()
+                            viewModel.setScaleMode(next)
+                            hud = PlayerHud(null, "画面比例：${next.label}", null)
+                        },
                     )
                     GlassChip(
                         text = route.repeatMode.label,
@@ -839,6 +882,8 @@ fun PlayerScreen(
                         onToggle = viewModel::toggleSubtitle,
                         onClear = viewModel::clearSubtitle,
                         onPick = launchSubtitlePicker,
+                        onOffsetShift = viewModel::shiftSubtitleOffset,
+                        onOffsetReset = viewModel::resetSubtitleOffset,
                         allFilesAccess = allFilesAccess,
                         onRequestAllFilesAccess = requestAllFilesAccess,
                     )
@@ -850,10 +895,15 @@ fun PlayerScreen(
 
 // ---------- 画面 ----------
 
-/** 黑底全屏，按视频宽高比居中放置 SurfaceView，并把画面句柄交给播放内核。 */
+/**
+ * 黑底全屏，按视频宽高比居中放置 SurfaceView，并把画面句柄交给播放内核。
+ * 「原始」用视频宽高比的适配尺寸（ExoPlayer FIT）；「裁剪」「铺满」用全屏尺寸，
+ * 由 ExoPlayer 的 CROP / STRETCH 缩放模式分别做居中裁剪与拉伸铺满。
+ */
 @Composable
 private fun VideoSurfaceStage(
     aspect: Float,
+    scaleMode: VideoScaleMode,
     host: VideoSurfaceHost,
     modifier: Modifier = Modifier,
 ) {
@@ -861,7 +911,10 @@ private fun VideoSurfaceStage(
         val safeAspect = if (aspect.isFinite() && aspect > 0.1f) aspect else VideoItem.DEFAULT_ASPECT
         val width: Dp
         val height: Dp
-        if (maxWidth / maxHeight > safeAspect) {
+        if (scaleMode != VideoScaleMode.FIT) {
+            width = maxWidth
+            height = maxHeight
+        } else if (maxWidth / maxHeight > safeAspect) {
             height = maxHeight
             width = maxHeight * safeAspect
         } else {
@@ -1264,6 +1317,8 @@ private fun SubtitleSheet(
     onToggle: () -> Unit,
     onClear: () -> Unit,
     onPick: () -> Unit,
+    onOffsetShift: (Int) -> Unit,
+    onOffsetReset: () -> Unit,
     allFilesAccess: Boolean,
     onRequestAllFilesAccess: () -> Unit,
 ) {
@@ -1320,6 +1375,12 @@ private fun SubtitleSheet(
                         ),
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                SubtitleOffsetControl(
+                    offsetMs = subtitle.offsetMs,
+                    onShift = onOffsetShift,
+                    onReset = onOffsetReset,
+                )
                 Spacer(Modifier.height(8.dp))
                 val clearInteraction = remember { MutableInteractionSource() }
                 Text(
@@ -1426,6 +1487,100 @@ private fun SubtitleSheet(
                 color = palette.onAccent,
             )
         }
+    }
+}
+
+/** 字幕时间偏移控制：提前 / 复位 / 延后各 0.5 秒，范围 ±30 秒。 */
+@Composable
+private fun SubtitleOffsetControl(
+    offsetMs: Long,
+    onShift: (Int) -> Unit,
+    onReset: () -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    val canReset = offsetMs != SubtitleOffset.DEFAULT_MS
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(VideoShapes.Inset)
+            .background(palette.surface)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(text = "字幕时间偏移", style = MaterialTheme.typography.titleSmall, color = palette.text)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "字幕和声音对不上时微调，当前：${SubtitleOffset.label(offsetMs)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.muted,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OffsetButton(
+                text = "提前 0.5 秒",
+                enabled = offsetMs > SubtitleOffset.MIN_MS,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.tick()
+                    onShift(-1)
+                },
+            )
+            OffsetButton(
+                text = "复位",
+                enabled = canReset,
+                modifier = Modifier.weight(0.7f),
+                onClick = {
+                    haptics.tick()
+                    onReset()
+                },
+            )
+            OffsetButton(
+                text = "延后 0.5 秒",
+                enabled = offsetMs < SubtitleOffset.MAX_MS,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.tick()
+                    onShift(1)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OffsetButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalVideoPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .pressBounce(interaction, pressedScale = 0.96f, enabled = enabled)
+            .clip(VideoShapes.Pill)
+            .background(if (enabled) palette.surfaceAlt else Color.Transparent)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) palette.text else palette.muted.copy(alpha = 0.55f),
+            maxLines = 1,
+        )
     }
 }
 

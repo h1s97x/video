@@ -60,7 +60,10 @@ interface VideoPlayer {
     fun release()
 }
 
-/** 视频画面宿主：由播放界面把 SurfaceView 交给内核绑定。 */
+/** 视频画面宿主：由播放界面把 SurfaceView 交给内核绑定，并设置画面缩放方式。 */
 interface VideoSurfaceHost {
     fun setSurfaceView(view: SurfaceView?)
+
+    /** 设置画面缩放方式（原始 / 裁剪 / 铺满）；默认实现忽略，便于测试替身使用。 */
+    fun setVideoScalingMode(mode: com.zenkit.video.domain.playback.VideoScaleMode) {}
 }
