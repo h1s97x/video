@@ -286,7 +286,7 @@ class VideoViewModel(
     fun setSpeed(speed: Float) {
         val sanitized = PlaybackSpeed.sanitize(speed)
         playbackSpeed = sanitized
-        preferences.savePlaybackSpeed(sanitized)
+        runCatching { preferences.savePlaybackSpeed(sanitized) }
         player.setSpeed(sanitized)
     }
 
@@ -610,7 +610,7 @@ class VideoViewModel(
 
     companion object {
         const val ERROR_LOAD_VIDEOS = "读取视频失败，请稍后重试"
-        const val ERROR_SUBTITLE_DECODE = "无法读取字幕文件或无法识别字幕编码（支持 UTF-8 / GBK）"
+        const val ERROR_SUBTITLE_DECODE = "无法读取字幕文件或无法识别字幕编码（支持 UTF-8 / UTF-16 / GBK）"
         const val ERROR_SUBTITLE_EMPTY = "未在文件中识别到字幕内容（支持 SRT / VTT / ASS）"
 
         /** 播放位置每变化至少 1 秒才写一次历史。 */

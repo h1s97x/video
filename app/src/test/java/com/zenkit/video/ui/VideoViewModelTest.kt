@@ -61,6 +61,7 @@ class VideoViewModelTest {
         var gestureGuideSeen: Boolean = false
         var saveHistoryCount: Int = 0
         var saveSpeedCount: Int = 0
+        var failSaveSpeed: Boolean = false
         var saveRepeatModeCount: Int = 0
         var saveScaleModeCount: Int = 0
         var saveSortCount: Int = 0
@@ -75,6 +76,7 @@ class VideoViewModelTest {
 
         override fun loadPlaybackSpeed(): Float = speed
         override fun savePlaybackSpeed(speed: Float) {
+            if (failSaveSpeed) throw IllegalStateException("disk full")
             this.speed = speed
             saveSpeedCount++
         }
@@ -623,6 +625,19 @@ class VideoViewModelTest {
         // 越界下标忽略
         env.vm.selectQueueItem(9)
         assertEquals("seekTo:0", env.player.calls.last())
+    }
+
+    @Test
+    fun setSpeedStillAppliesWhenPersistFails() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.prefs.failSaveSpeed = true
+        env.vm.setSpeed(1.5f)
+        assertEquals(0, env.prefs.saveSpeedCount)
+        assertTrue(env.player.calls.contains("setSpeed:1.5"))
+        assertEquals(1.5f, env.vm.state.value.player?.speed)
     }
 
     @Test
