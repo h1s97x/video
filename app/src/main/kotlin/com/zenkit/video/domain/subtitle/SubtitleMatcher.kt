@@ -41,4 +41,17 @@ object SubtitleMatcher {
     /** 从候选字幕文件中挑出第一个匹配项。 */
     fun findMatch(videoDisplayName: String, candidateFileNames: List<String>): String? =
         candidateFileNames.firstOrNull { matches(videoDisplayName, it) }
+
+    /**
+     * 视频与外挂字幕是否位于同一目录（忽略大小写、首尾斜杠与 Windows 反斜杠）。
+     * 任意一侧路径为空（MediaStore 未提供目录信息）时返回 false，调用方应回退到仅按文件名匹配。
+     */
+    fun isSameFolder(videoRelativePath: String?, sidecarRelativePath: String?): Boolean {
+        val video = normalizeFolder(videoRelativePath) ?: return false
+        val sidecar = normalizeFolder(sidecarRelativePath) ?: return false
+        return video == sidecar
+    }
+
+    private fun normalizeFolder(path: String?): String? =
+        path?.trim()?.replace('\\', '/')?.trim('/')?.lowercase()?.ifEmpty { null }
 }

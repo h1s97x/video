@@ -83,4 +83,24 @@ class SubtitleMatcherTest {
         assertEquals("", SubtitleMatcher.baseName("C:\\videos\\"))
         assertNull(SubtitleMatcher.findMatch("movie.mp4", emptyList()))
     }
+
+    @Test
+    fun isSameFolderNormalizesSlashesCaseAndWhitespace() {
+        assertTrue(SubtitleMatcher.isSameFolder("DCIM/Camera/", "dcim/camera/"))
+        assertTrue(SubtitleMatcher.isSameFolder("/Movies/", "Movies"))
+        assertTrue(SubtitleMatcher.isSameFolder("Movies\\Travel\\", "Movies/Travel/"))
+        assertTrue(SubtitleMatcher.isSameFolder("  Download/  ", "Download/"))
+        assertFalse(SubtitleMatcher.isSameFolder("Movies/", "Download/"))
+        assertFalse(SubtitleMatcher.isSameFolder("Movies/", "Movies/Travel/"))
+    }
+
+    @Test
+    fun isSameFolderReturnsFalseWhenEitherPathUnknown() {
+        assertFalse(SubtitleMatcher.isSameFolder("", "Movies/"))
+        assertFalse(SubtitleMatcher.isSameFolder("Movies/", ""))
+        assertFalse(SubtitleMatcher.isSameFolder("   ", "Movies/"))
+        assertFalse(SubtitleMatcher.isSameFolder(null, "Movies/"))
+        assertFalse(SubtitleMatcher.isSameFolder("Movies/", null))
+        assertFalse(SubtitleMatcher.isSameFolder("/", "/"))
+    }
 }

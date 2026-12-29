@@ -170,12 +170,15 @@ class MediaStoreVideoSource(
             result
         }
         val videoBase = SubtitleMatcher.baseName(video.displayName)
-        return files
-            .filter { SubtitleMatcher.matches(video.displayName, it.displayName) }
-            .sortedWith(
-                compareBy<SubtitleFile> { SubtitleMatcher.baseName(it.displayName) != videoBase }
-                    .thenBy { it.displayName.lowercase() },
-            )
+        val matched = files.filter { SubtitleMatcher.matches(video.displayName, it.displayName) }
+        // 同名视频可能散落多个目录：优先只取与视频同目录的字幕，避免串用其它目录的同名字幕；
+        // 同目录没有候选（或系统未给出目录）时退回仅按文件名匹配。
+        val sameFolder = matched.filter { SubtitleMatcher.isSameFolder(video.relativePath, it.relativePath) }
+        val candidates = if (sameFolder.isNotEmpty()) sameFolder else matched
+        return candidates.sortedWith(
+            compareBy<SubtitleFile> { SubtitleMatcher.baseName(it.displayName) != videoBase }
+                .thenBy { it.displayName.lowercase() },
+        )
     }
 
     override fun loadSubtitleText(uri: String): String? {
