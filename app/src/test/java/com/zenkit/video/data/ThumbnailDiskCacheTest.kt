@@ -116,4 +116,55 @@ class ThumbnailDiskCacheTest {
         missing.clear()
         assertEquals(0L, missing.sizeBytes())
     }
+
+    @Test
+    fun overwriteReplacesBytesAndLeavesNoTempFile() {
+        val cache = ThumbnailDiskCache(dir)
+        cache.write(1L, byteArrayOf(1, 2, 3))
+        cache.write(1L, byteArrayOf(4, 5))
+        assertContentEquals(byteArrayOf(4, 5), cache.read(1L))
+        assertFalse(File(dir, "1.tmp").exists())
+        assertEquals(1, dir.listFiles()?.count { it.name.endsWith(".thumb") })
+        assertEquals(2L, cache.sizeBytes())
+    }
+
+    @Test
+    fun sizeIgnoresTempAndOtherFilesAndClearRemovesAll() {
+        val cache = ThumbnailDiskCache(dir)
+        cache.write(1L, byteArrayOf(1, 2))
+        File(dir, "note.txt").writeBytes(ByteArray(100))
+        File(dir, "9.tmp").writeBytes(ByteArray(50))
+        assertEquals(2L, cache.sizeBytes())
+        cache.clear()
+        assertTrue(dir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun zeroEntryLimitKeepsOnlyNewlyWrittenEntry() {
+        val cache = ThumbnailDiskCache(dir, maxBytes = 1_000L, maxEntries = 0)
+        cache.write(1L, byteArrayOf(1))
+        cache.fileFor(1L).setLastModified(1_000L)
+        cache.write(2L, byteArrayOf(2))
+        assertFalse(cache.fileFor(1L).exists())
+        assertTrue(cache.fileFor(2L).exists())
+    }
+
+    @Test
+    fun blockedDirectoryOrTargetDoesNotThrow() {
+        // 缓存目录被普通文件占用：写入和读取都静默失败
+        val blockedDir = File(dir, "not-a-dir").apply { writeText("x") }
+        val blocked = ThumbnailDiskCache(blockedDir)
+        blocked.write(1L, byteArrayOf(1))
+        assertNull(blocked.read(1L))
+        assertEquals(0L, blocked.sizeBytes())
+
+        // 目标路径被非空目录占用：写入失败并清理临时文件，不抛异常
+        val collision = File(dir, "9.thumb").apply { mkdirs() }
+        File(collision, "child").writeText("x")
+        val cache = ThumbnailDiskCache(dir)
+        assertNull(cache.read(9L))
+        cache.write(9L, byteArrayOf(9))
+        assertFalse(File(dir, "9.tmp").exists())
+        assertEquals(0L, cache.sizeBytes())
+    }
 }

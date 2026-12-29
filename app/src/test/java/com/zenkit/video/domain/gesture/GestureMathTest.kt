@@ -113,4 +113,78 @@ class GestureMathTest {
     fun boostSpeedIsTwiceNormalSpeed() {
         assertEquals(2.0f, GestureMath.BOOST_SPEED)
     }
+
+    @Test
+    fun tapZoneHandlesOutOfBoundsCoordinates() {
+        assertEquals(TapZone.LEFT, GestureMath.tapZone(-10f, 1000f))
+        assertEquals(TapZone.CENTER, GestureMath.tapZone(10f, -100f))
+        assertEquals(TapZone.LEFT, GestureMath.tapZone(0f, 0.1f))
+        assertEquals(TapZone.RIGHT, GestureMath.tapZone(100f, 100f))
+    }
+
+    @Test
+    fun tapSeekTargetClampsWhenDurationUnknownOrPositionOutOfRange() {
+        assertEquals(0L, GestureMath.tapSeekTarget(0L, TapZone.LEFT, 120_000L))
+        assertEquals(120_000L, GestureMath.tapSeekTarget(120_000L, TapZone.RIGHT, 120_000L))
+        assertEquals(120_000L, GestureMath.tapSeekTarget(200_000L, TapZone.CENTER, 120_000L))
+        assertEquals(0L, GestureMath.tapSeekTarget(-5_000L, TapZone.CENTER, 0L))
+        assertEquals(10_000L, GestureMath.tapSeekTarget(0L, TapZone.RIGHT, 0L))
+    }
+
+    @Test
+    fun detectModeThresholdIsInclusiveAndVerticalNeedsKnownWidth() {
+        assertEquals(GestureMode.NONE, GestureMath.detectMode(19.9f, 19.9f, 100f, 1000f, 20f))
+        // 恰好等于阈值即开始识别
+        assertEquals(GestureMode.SEEK, GestureMath.detectMode(20f, 0f, 100f, 1000f, 20f))
+        assertEquals(GestureMode.BRIGHTNESS, GestureMath.detectMode(0f, -20f, 100f, 1000f, 20f))
+        // 斜向位移相等时按横向进度处理
+        assertEquals(GestureMode.SEEK, GestureMath.detectMode(30f, 30f, 100f, 1000f, 20f))
+        // 宽度未知或非法时纵向手势一律归为音量
+        assertEquals(GestureMode.VOLUME, GestureMath.detectMode(0f, 30f, 100f, 0f, 20f))
+        assertEquals(GestureMode.VOLUME, GestureMath.detectMode(1f, 30f, -10f, -1f, 20f))
+    }
+
+    @Test
+    fun seekRangeAndDeltaHandleClampEdges() {
+        assertEquals(15_000L, GestureMath.seekRangeMs(29_999L))
+        assertEquals(15_000L, GestureMath.seekRangeMs(30_000L))
+        assertEquals(300_000L, GestureMath.seekRangeMs(600_000L))
+        assertEquals(300_000L, GestureMath.seekRangeMs(600_002L))
+        assertEquals(300_000L, GestureMath.seekRangeMs(10_000_000L))
+
+        // 位移换算向零截断
+        assertEquals(60L, GestureMath.seekDeltaMs(1f, 1000f, 120_000L))
+        assertEquals(-60L, GestureMath.seekDeltaMs(-1f, 1000f, 120_000L))
+        assertEquals(0L, GestureMath.seekDeltaMs(0.01f, 1000f, 120_000L))
+        assertEquals(0L, GestureMath.seekDeltaMs(500f, -100f, 120_000L))
+    }
+
+    @Test
+    fun verticalFractionNormalizesNegativeZeroAndHandlesDownward() {
+        assertEquals(0, java.lang.Float.floatToRawIntBits(GestureMath.verticalFraction(0f, 1000f)))
+        assertEquals(0, java.lang.Float.floatToRawIntBits(GestureMath.verticalFraction(-0.0f, 1000f)))
+        assertEquals(-0.5f, GestureMath.verticalFraction(250f, 1000f))
+        assertEquals(0f, GestureMath.verticalFraction(100f, -5f))
+    }
+
+    @Test
+    fun brightnessAndVolumeTargetsClampAtEdges() {
+        assertEquals(1f, GestureMath.brightnessTarget(1.5f, 0f))
+        assertEquals(GestureMath.BRIGHTNESS_MIN, GestureMath.brightnessTarget(-1f, 0f))
+        assertEquals(7, GestureMath.volumeTarget(5, 0.1f, 15))
+        assertEquals(0, GestureMath.volumeTarget(-10, 0f, 15))
+        assertEquals(15, GestureMath.volumeTarget(99, 0f, 15))
+        assertEquals(33, GestureMath.brightnessPercent(0.333f))
+        assertEquals(67, GestureMath.volumePercent(2, 3))
+    }
+
+    @Test
+    fun formatDeltaHandlesSubSecondAndLargeValues() {
+        assertEquals("+1 秒", GestureMath.formatDelta(1_000L))
+        assertEquals("-1 秒", GestureMath.formatDelta(-1_000L))
+        assertEquals("+0.6 秒", GestureMath.formatDelta(600L))
+        assertEquals("+0.1 秒", GestureMath.formatDelta(100L))
+        assertEquals("+90 秒", GestureMath.formatDelta(90_000L))
+        assertEquals("+0.0 秒", GestureMath.formatDelta(1L))
+    }
 }

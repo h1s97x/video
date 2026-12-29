@@ -124,4 +124,71 @@ class VideoFormatterTest {
         val untitled = sampleVideo(id = 7, title = "", displayName = "")
         assertEquals(VideoTitles.UNTITLED, untitled.displayTitle)
     }
+
+    @Test
+    fun formatDurationHandlesMinuteHourBoundaries() {
+        assertEquals("0:00", VideoFormatter.formatDuration(999L))
+        assertEquals("0:01", VideoFormatter.formatDuration(1_000L))
+        assertEquals("59:59", VideoFormatter.formatDuration(3_599_999L))
+        assertEquals("1:00:00", VideoFormatter.formatDuration(3_600_000L))
+        assertEquals("100:00:00", VideoFormatter.formatDuration(100L * 3_600_000L))
+    }
+
+    @Test
+    fun formatSizeHandlesNegativeAndUnitBoundaries() {
+        assertEquals("0 B", VideoFormatter.formatSize(-100L))
+        assertEquals("1023 B", VideoFormatter.formatSize(1023L))
+        assertEquals("1 KB", VideoFormatter.formatSize(1024L))
+        assertEquals("1 TB", VideoFormatter.formatSize(1024L * 1024 * 1024 * 1024))
+        assertEquals("1 TB", VideoFormatter.formatSize(1024L * 1024 * 1024 * 1024 - 1))
+        assertEquals("1.5 TB", VideoFormatter.formatSize(1536L * 1024 * 1024 * 1024))
+    }
+
+    @Test
+    fun formatResolutionHandlesThresholdEdges() {
+        assertEquals("4K", VideoFormatter.formatResolution(3840, 2100))
+        assertEquals("2K", VideoFormatter.formatResolution(3799, 2160))
+        assertEquals("2K", VideoFormatter.formatResolution(1920, 1440))
+        assertEquals("1080P", VideoFormatter.formatResolution(1280, 1080))
+        assertEquals("720P", VideoFormatter.formatResolution(1024, 720))
+        assertEquals("480P", VideoFormatter.formatResolution(640, 480))
+        assertEquals("标清", VideoFormatter.formatResolution(320, 240))
+        assertEquals("", VideoFormatter.formatResolution(-1, 1080))
+    }
+
+    @Test
+    fun formatProgressHandlesNegativeAndZeroDuration() {
+        assertEquals("0:00 / 0:00", VideoFormatter.formatProgress(-100L, -5L))
+        assertEquals("1:00 / 1:00", VideoFormatter.formatProgress(120_000L, 60_000L))
+        assertEquals("0:00 / 0:00", VideoFormatter.formatProgress(0L, 0L))
+    }
+
+    @Test
+    fun formatDateTimeHandlesEpochAndNegativeValues() {
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        assertEquals("1970年1月1日 08:00", VideoFormatter.formatDateTime(1L, shanghai))
+        assertEquals("1970年1月1日 00:00", VideoFormatter.formatDateTime(1L, ZoneId.of("UTC")))
+        assertEquals("未知", VideoFormatter.formatDateTime(-1L, shanghai))
+    }
+
+    @Test
+    fun displayPathAndTitlesHandleWhitespaceAndEdgeInputs() {
+        assertEquals("DCIM/Camera", VideoFormatter.displayPath("\tDCIM/Camera\t"))
+        assertEquals("内部存储", VideoFormatter.displayPath("///"))
+        assertEquals("movie", VideoTitles.fromDisplayName("movie.  "))
+        assertEquals("a.b", VideoTitles.fromDisplayName("a.b.c"))
+    }
+
+    @Test
+    fun videoItemFallsBackForInvalidSizeAndFolder() {
+        val zeroHeight = sampleVideo(id = 5, width = 1920, height = 0)
+        assertEquals(VideoItem.DEFAULT_ASPECT, zeroHeight.aspectRatio)
+        val negativeWidth = sampleVideo(id = 6, width = -10, height = 1080)
+        assertEquals(VideoItem.DEFAULT_ASPECT, negativeWidth.aspectRatio)
+
+        val moviesDir = sampleVideo(id = 7, bucketName = "", relativePath = "Movies/")
+        assertEquals("电影", moviesDir.folderLabel)
+        val rootDir = sampleVideo(id = 8, bucketName = "", relativePath = "/")
+        assertEquals("其他", rootDir.folderLabel)
+    }
 }

@@ -58,4 +58,33 @@ class ResumePolicyTest {
         assertEquals(100, ResumePolicy.percent(999L, 100L))
         assertEquals(0, ResumePolicy.percent(-50L, 100L))
     }
+
+    @Test
+    fun resumePositionHandlesNegativeDurationAndNegativePosition() {
+        assertEquals(5_000L, ResumePolicy.resumePosition(5_000L, -100L))
+        assertEquals(0L, ResumePolicy.resumePosition(130_000L, 120_000L))
+        assertEquals(0L, ResumePolicy.resumePosition(-5_000L, 120_000L))
+        assertEquals(0L, ResumePolicy.resumePosition(-100L, 0L))
+        assertEquals(3_000L, ResumePolicy.resumePosition(3_000L, 0L))
+    }
+
+    @Test
+    fun clampAndFinishedWithNegativeDurations() {
+        assertEquals(50_000L, ResumePolicy.clampPosition(50_000L, -100L))
+        assertEquals(0L, ResumePolicy.clampPosition(-1L, -100L))
+        assertFalse(ResumePolicy.isFinished(5_000L, -100L))
+        assertFalse(ResumePolicy.isFinished(-10L, 120_000L))
+        assertTrue(ResumePolicy.isFinished(3_000L, 6_000L))
+        assertEquals(0f, ResumePolicy.fraction(10L, -1L))
+        assertEquals(0, ResumePolicy.percent(10L, -1L))
+    }
+
+    @Test
+    fun percentRoundsToNearestInteger() {
+        assertEquals(67, ResumePolicy.percent(2L, 3L))
+        assertEquals(63, ResumePolicy.percent(5L,8L))
+        assertEquals(17, ResumePolicy.percent(1L, 6L))
+        assertEquals(50, ResumePolicy.percent(1L, 2L))
+        assertEquals(1, ResumePolicy.percent(1L, 200L))
+    }
 }

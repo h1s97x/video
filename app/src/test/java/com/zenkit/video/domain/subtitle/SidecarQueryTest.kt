@@ -56,4 +56,23 @@ class SidecarQueryTest {
         assertEquals(5, SidecarQuery.MEDIA_TYPE_SUBTITLE)
         assertEquals(0, SidecarQuery.MEDIA_TYPE_NONE)
     }
+
+    @Test
+    fun argsEscapeWildcardsInBaseNameAndLowercaseExtensions() {
+        val args = SidecarQuery.args("100%_a\\b", listOf("SRT"))
+        assertArrayEquals(arrayOf("5", "0", "100\\%\\_a\\\\b%.srt"), args)
+    }
+
+    @Test
+    fun emptyExtensionsStillProduceOnlyMediaTypeArgs() {
+        assertArrayEquals(arrayOf("5", "0"), SidecarQuery.args("clip", emptyList()))
+        assertEquals("", SidecarQuery.escapeLike(""))
+    }
+
+    @Test
+    fun selectionWithSingleExtensionHasOneNameClause() {
+        val selection = SidecarQuery.selection(listOf("srt"))
+        assertEquals(1, Regex("_display_name LIKE \\? ESCAPE").findAll(selection).count())
+        assertTrue(selection.startsWith("(media_type=? OR media_type=?) AND ("))
+    }
 }

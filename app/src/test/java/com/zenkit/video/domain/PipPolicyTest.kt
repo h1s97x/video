@@ -23,4 +23,13 @@ class PipPolicyTest {
         assertEquals(2390 to 1000, PipPolicy.rational(4f))
         assertEquals(1000 to 2390, PipPolicy.rational(0.1f))
     }
+
+    @Test
+    fun rationalHandlesSquareAndInvalidAspects() {
+        assertEquals(1000 to 1000, PipPolicy.rational(1f))
+        assertEquals(1778 to 1000, PipPolicy.rational(0f))
+        assertEquals(1778 to 1000, PipPolicy.rational(Float.NaN))
+        assertEquals(1778 to 1000, PipPolicy.rational(Float.POSITIVE_INFINITY))
+        assertEquals(1778 to 1000, PipPolicy.rational(Float.NEGATIVE_INFINITY))
+    }
 }

@@ -112,4 +112,45 @@ class HistoryCodecTest {
         assertEquals(1, decoded.size)
         assertEquals("标题", decoded[0].title)
     }
+
+    @Test
+    fun decodeTrimsHeaderAndCoercesNegativeNumbers() {
+        val text = "  ${HistoryCodec.VERSION_HEADER}  \n1|-5|-10|-20|标题\n"
+        val decoded = HistoryCodec.decode(text)
+        assertEquals(listOf(HistoryEntry(1, "标题", 0L, 0L, 0L)), decoded)
+    }
+
+    @Test
+    fun decodeSkipsLinesWithNonNumericFields() {
+        val text = listOf(
+            HistoryCodec.VERSION_HEADER,
+            "1|abc|1|1|坏位置",
+            "1|1|abc|1|坏时长",
+            "1|1|1|abc|坏时间",
+            "1|1|1|1|正常",
+        ).joinToString("\n")
+        val decoded = HistoryCodec.decode(text)
+        assertEquals(listOf(HistoryEntry(1, "正常", 1L, 1L, 1L)), decoded)
+    }
+
+    @Test
+    fun decodeJoinsExtraFieldsAndHandlesEscapes() {
+        val text = listOf(
+            HistoryCodec.VERSION_HEADER,
+            "1|10|20|30|a|b",
+            "2|10|20|30|line\\nnext",
+            "3|10|20|30|unknown\\q and trail\\",
+            "4|10|20|30|literal\\\\p",
+            "5|10|20|30|",
+        ).joinToString("\n")
+        val decoded = HistoryCodec.decode(text)
+        assertEquals(listOf("a|b", "line\nnext", "unknown\\q and trail\\", "literal\\p", ""), decoded.map { it.title })
+    }
+
+    @Test
+    fun roundTripKeepsEmptyTitle() {
+        val entry = entry(9, title = "")
+        val decoded = HistoryCodec.decode(HistoryCodec.encode(listOf(entry)))
+        assertEquals(listOf(entry), decoded)
+    }
 }

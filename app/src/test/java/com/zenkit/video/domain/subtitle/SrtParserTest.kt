@@ -114,4 +114,29 @@ class SrtParserTest {
         assertNull(SrtParser.parseArrowLine("00:00:01,000"))
         assertNull(SrtParser.parseArrowLine("00:00:01,000 --> bad"))
     }
+
+    @Test
+    fun supportsCrOnlyLineEndingsAndMissingTrailingNewline() {
+        val srt = "1\r00:00:02,000 --> 00:00:03,000\r只有回车\r\r2\r00:00:04,000 --> 00:00:05,000\r第二段"
+        val cues = SrtParser.parse(srt)
+        assertEquals(listOf("只有回车", "第二段"), cues.map { it.text })
+        assertEquals(2_000L, cues[0].startMs)
+        assertEquals(5_000L, cues[1].endMs)
+    }
+
+    @Test
+    fun parseTimestampPadsShortFractions() {
+        assertEquals(1_500L, SrtParser.parseTimestamp("00:00:01,5"))
+        assertEquals(1_250L, SrtParser.parseTimestamp("00:00:01,25"))
+        assertEquals(3_600_500L, SrtParser.parseTimestamp("01:00:00,5"))
+        assertEquals(0L, SrtParser.parseTimestamp("00:00:00,000"))
+    }
+
+    @Test
+    fun trimsWhitespaceAroundCueText() {
+        val srt = "1\n00:00:01,000 --> 00:00:02,000\n  <i>正文</i>  \n   \n"
+        val cues = SrtParser.parse(srt)
+        assertEquals(1, cues.size)
+        assertEquals(listOf("正文"), cues[0].lines)
+    }
 }

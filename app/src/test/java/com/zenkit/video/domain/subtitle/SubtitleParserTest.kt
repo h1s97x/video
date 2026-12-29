@@ -54,4 +54,40 @@ class SubtitleParserTest {
         assertTrue(SubtitleParser.parse("只是一段普通文字", "readme.txt").isEmpty())
         assertTrue(SubtitleParser.parse("WEBVTT\n\nNOTE 只有注释", "empty.vtt").isEmpty())
     }
+
+    @Test
+    fun fromFileNameHandlesWindowsPathsCaseAndBadSuffixes() {
+        assertEquals(SubtitleFormat.SRT, SubtitleFormat.fromFileName("C:\\Videos\\Clip.SRT"))
+        assertEquals(SubtitleFormat.ASS, SubtitleFormat.fromFileName("dir.v2/movie.SSA"))
+        assertNull(SubtitleFormat.fromFileName("dir.v1/README"))
+        assertNull(SubtitleFormat.fromFileName("movie."))
+        assertNull(SubtitleFormat.fromFileName(".srt"))
+        assertNull(SubtitleFormat.fromFileName("   "))
+    }
+
+    @Test
+    fun detectHandlesBlankLowercaseAndIncompleteAss() {
+        assertEquals(SubtitleFormat.SRT, SubtitleFormat.detect("   \n\t"))
+        assertEquals(SubtitleFormat.VTT, SubtitleFormat.detect("  webvtt\n\n00:00.000 --> 00:01.000\nx"))
+        assertEquals(
+            SubtitleFormat.ASS,
+            SubtitleFormat.detect("[script info]\n[events]\ndialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,x"),
+        )
+        // 只有 [Events] 没有 Dialogue 时按 SRT 处理
+        assertEquals(SubtitleFormat.SRT, SubtitleFormat.detect("[Events]\nFormat: Layer, Start, End, Text"))
+    }
+
+    @Test
+    fun subtitleTimeParsesFractionVariantsAndRejectsOutOfRange() {
+        assertEquals(1_500L, SubtitleTime.parse("00:00:01,5"))
+        assertEquals(1_000L, SubtitleTime.parse("00:00:01:000"))
+        assertEquals(3_723_004L, SubtitleTime.parse("1:02:03.004"))
+        assertNull(SubtitleTime.parse(""))
+        assertNull(SubtitleTime.parse("abc"))
+        assertNull(SubtitleTime.parse("00:60:00,000"))
+        assertNull(SubtitleTime.parse("00:00:60,000"))
+        assertEquals(1_000L to 2_000L, SubtitleTime.parseRange("00:00:01,000 --> 00:00:02,000 align:start"))
+        assertNull(SubtitleTime.parseRange("00:00:01,000"))
+        assertNull(SubtitleTime.parseRange("00:00:01,000 --> bad"))
+    }
 }

@@ -68,4 +68,42 @@ class VideoFolderGrouperTest {
         assertTrue(VideoFolderGrouper.group(emptyList()).isEmpty())
         assertTrue(VideoFolderGrouper.videosIn(emptyList(), 1L).isEmpty())
     }
+
+    @Test
+    fun tiesBreakByCountThenName() {
+        val alpha = sampleVideo(1, bucketId = 1L, bucketName = "Alpha", dateAddedSec = 500)
+        val zeta = sampleVideo(2, bucketId = 2L, bucketName = "Zeta", dateAddedSec = 500)
+        assertEquals(listOf("Alpha", "Zeta"), VideoFolderGrouper.group(listOf(zeta, alpha)).map { it.name })
+        val zetaOlder = sampleVideo(3, bucketId = 2L, bucketName = "Zeta", dateAddedSec = 400)
+        // 最新时间相同 → 条数多者在前
+        assertEquals(listOf("Zeta", "Alpha"), VideoFolderGrouper.group(listOf(alpha, zeta, zetaOlder)).map { it.name })
+    }
+
+    @Test
+    fun pathOnlyKeysAreCaseInsensitiveAndTrimSlashes() {
+        val a = sampleVideo(1, bucketId = 0L, bucketName = "", relativePath = "Download/")
+        val b = sampleVideo(2, bucketId = 0L, bucketName = "", relativePath = "/download/")
+        assertEquals(VideoFolderGrouper.folderKey(a), VideoFolderGrouper.folderKey(b))
+        val folders = VideoFolderGrouper.group(listOf(a, b))
+        assertEquals(1, folders.size)
+        assertEquals(2, folders.single().count)
+        assertEquals("下载", folders.single().name)
+    }
+
+    @Test
+    fun videosInUnknownKeyIsEmptyAndTieBreaksByIdDesc() {
+        val a = sampleVideo(1, bucketId = 10L, dateAddedSec = 100)
+        val b = sampleVideo(2, bucketId = 10L, dateAddedSec = 100)
+        assertEquals(listOf(2L, 1L), VideoFolderGrouper.videosIn(listOf(a, b), 10L).map { it.id })
+        assertTrue(VideoFolderGrouper.videosIn(listOf(a, b), 99L).isEmpty())
+    }
+
+    @Test
+    fun folderNamePrefersBucketNameOverPathSegment() {
+        val item = sampleVideo(1, bucketId = 5L, bucketName = "Camera", relativePath = "Download/")
+        val folder = VideoFolderGrouper.group(listOf(item)).single()
+        assertEquals("Camera", folder.rawName)
+        assertEquals("相机", folder.name)
+        assertEquals("Download", folder.path)
+    }
 }

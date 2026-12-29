@@ -61,4 +61,42 @@ class VideoSortTest {
         assertEquals(VideoSort.DEFAULT, VideoSort.fromStored(-1))
         assertEquals(VideoSort.DEFAULT, VideoSort.fromStored(99))
     }
+
+    @Test
+    fun emptyAndSingleListsSortSafely() {
+        VideoSort.entries.forEach { sort ->
+            assertTrue(VideoSorter.sort(emptyList(), sort).isEmpty())
+            val one = listOf(sampleVideo(1))
+            assertEquals(one, VideoSorter.sort(one, sort))
+        }
+    }
+
+    @Test
+    fun nameTiesBreakByNewestThenId() {
+        val same = listOf(
+            sampleVideo(1, title = "Same", dateAddedSec = 10),
+            sampleVideo(2, title = "same", dateAddedSec = 30),
+            sampleVideo(3, title = "SAME", dateAddedSec = 20),
+            sampleVideo(4, title = "same", dateAddedSec = 30),
+        )
+        assertEquals(listOf(4L, 2L, 3L, 1L), VideoSorter.sort(same, VideoSort.NAME).map { it.id })
+    }
+
+    @Test
+    fun sizeAndDurationIdTieBreakWhenTimeEqual() {
+        val tied = listOf(
+            sampleVideo(1, dateAddedSec = 10, sizeBytes = 50, durationMs = 50),
+            sampleVideo(2, dateAddedSec = 10, sizeBytes = 50, durationMs = 50),
+        )
+        assertEquals(listOf(2L, 1L), VideoSorter.sort(tied, VideoSort.LARGEST).map { it.id })
+        assertEquals(listOf(2L, 1L), VideoSorter.sort(tied, VideoSort.LONGEST).map { it.id })
+    }
+
+    @Test
+    fun onlyNewestUsesTimelineAndAllStoredOrdinalsRestore() {
+        VideoSort.entries.forEachIndexed { index, sort ->
+            assertEquals(sort, VideoSort.fromStored(index))
+            assertEquals(sort == VideoSort.NEWEST, sort.isTimeline)
+        }
+    }
 }

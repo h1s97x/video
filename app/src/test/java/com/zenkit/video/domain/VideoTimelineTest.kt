@@ -55,4 +55,25 @@ class VideoTimelineTest {
     fun emptyInputProducesNoSections() {
         assertTrue(VideoTimeline.group(emptyList(), zone, now).isEmpty())
     }
+
+    @Test
+    fun futureDatesAndCrossYearYesterdayUseExpectedLabels() {
+        val today = LocalDate.of(2026, 12, 28)
+        assertEquals("12月29日 周二", VideoTimeline.dayTitle(today.plusDays(1), today))
+        assertEquals("2027年1月1日 周五", VideoTimeline.dayTitle(LocalDate.of(2027, 1, 1), today))
+        val newYear = LocalDate.of(2026, 1, 1)
+        assertEquals("昨天", VideoTimeline.dayTitle(LocalDate.of(2025, 12, 31), newYear))
+    }
+
+    @Test
+    fun sameTimestampTieBreaksByIdDescAndEpochZeroGetsAbsoluteTitle() {
+        val a = sampleVideo(1, dateAddedSec = epochSec(LocalDate.of(2026, 12, 28), 10))
+        val b = sampleVideo(2, dateAddedSec = epochSec(LocalDate.of(2026, 12, 28), 10))
+        val sections = VideoTimeline.group(listOf(a, b), zone, now)
+        assertEquals(listOf(2L, 1L), sections.single().items.map { it.id })
+
+        val epochZero = sampleVideo(3, dateAddedSec = 0L)
+        val olderSection = VideoTimeline.group(listOf(epochZero), zone, now).single()
+        assertEquals("1970年1月1日 周四", olderSection.title)
+    }
 }

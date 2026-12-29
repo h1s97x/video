@@ -63,4 +63,24 @@ class SubtitleMatcherTest {
         assertEquals("movie.en.srt", SubtitleMatcher.findMatch("movie.mp4", candidates))
         assertNull(SubtitleMatcher.findMatch("nothing.mp4", candidates))
     }
+
+    @Test
+    fun matchesHandlesDirectoriesSpacesAndMultipleLanguageTags() {
+        assertTrue(SubtitleMatcher.matches("Movies/Movie.mp4", "Movies/Movie.ZH.SRT"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "C:\\subs\\MOVIE.chs_EN.ass"))
+        assertTrue(SubtitleMatcher.matches("movie.mp4", "movie.zh.en.vtt"))
+        assertTrue(SubtitleMatcher.matches(" movie.mp4 ", "movie .vtt"))
+        assertFalse(SubtitleMatcher.matches("movie.mp4", "moviezh.srt"))
+        assertFalse(SubtitleMatcher.matches("movie.mp4", "movie.zh.en.foo.srt"))
+        assertFalse(SubtitleMatcher.matches("movie.mp4", "movie.zh."))
+        assertFalse(SubtitleMatcher.matches(".mp4", ".srt"))
+    }
+
+    @Test
+    fun sidecarNameAndBaseNameTrimWhitespace() {
+        assertEquals("movie.srt", SubtitleMatcher.sidecarName("  Movie.MP4  "))
+        assertEquals("movie", SubtitleMatcher.baseName("  Movie.MP4  "))
+        assertEquals("", SubtitleMatcher.baseName("C:\\videos\\"))
+        assertNull(SubtitleMatcher.findMatch("movie.mp4", emptyList()))
+    }
 }

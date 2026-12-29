@@ -36,4 +36,20 @@ class VideoVisibilityTest {
         assertEquals(listOf(1L, 3L), VideoVisibility.filterVisible(videos).map { it.id })
         assertTrue(VideoVisibility.filterVisible(emptyList()).isEmpty())
     }
+
+    @Test
+    fun hiddenPathEdgeCasesAndAllVisibleListReturnedAsIs() {
+        assertTrue(VideoVisibility.isHiddenPath("Movies/.hidden"))
+        assertTrue(VideoVisibility.isHiddenPath("..hidden/"))
+        assertTrue(VideoVisibility.isHiddenPath(".../"))
+        assertFalse(VideoVisibility.isHiddenPath("./.."))
+        assertFalse(VideoVisibility.isHiddenPath("Movies/./Download/"))
+        assertFalse(VideoVisibility.isHiddenPath("   "))
+
+        val visible = listOf(
+            VideoItem(id = 1L, displayName = "a.mp4", title = "a", mimeType = "video/mp4", dateAddedSec = 10L, dateModifiedSec = 10L, sizeBytes = 1L, width = 1, height = 1, durationMs = 1_000L, bucketId = 1L, bucketName = "Movies", relativePath = "Movies/"),
+            VideoItem(id = 2L, displayName = "b.mp4", title = "b", mimeType = "video/mp4", dateAddedSec = 20L, dateModifiedSec = 20L, sizeBytes = 1L, width = 1, height = 1, durationMs = 1_000L, bucketId = 2L, bucketName = "Download", relativePath = "Download/"),
+        )
+        assertEquals(visible, VideoVisibility.filterVisible(visible))
+    }
 }

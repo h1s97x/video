@@ -56,4 +56,35 @@ class VideoSearchTest {
         assertEquals(listOf(3L), VideoSearch.filterByTitle(items, "vlog").map { it.id })
         assertTrue(VideoSearch.filterByTitle(items, "dcim").isEmpty(), "最近播放只按标题 / 文件名 / 目录名筛选")
     }
+
+    @Test
+    fun keywordsSplitOnTabsNewlinesAndFullWidthSpaces() {
+        assertEquals(listOf("a", "b", "c"), VideoSearch.keywords(" A\tB\nC\u3000"))
+        assertEquals(listOf("python", "教程"), VideoSearch.keywords("  python   教程  "))
+    }
+
+    @Test
+    fun filterHandlesEmptyListAndExtraWhitespace() {
+        assertTrue(VideoSearch.filter(emptyList(), "x").isEmpty())
+        assertEquals(listOf(2L), VideoSearch.filter(items, "   python    教程  ").map { it.id })
+        assertTrue(VideoSearch.filterByTitle(emptyList(), "x").isEmpty())
+    }
+
+    @Test
+    fun filterFoldersRequiresAllKeywordsInSameFolder() {
+        val folders = VideoFolderGrouper.group(items)
+        assertEquals(listOf("下载"), VideoSearch.filterFolders(folders, "download 下载").map { it.name })
+        assertTrue(VideoSearch.filterFolders(folders, "download camera").isEmpty())
+        assertTrue(VideoSearch.filterFolders(folders, "   ").size == folders.size)
+    }
+
+    @Test
+    fun filterByTitleMatchesFileNameAndFolderLabelForUntitledVideo() {
+        val extra = listOf(
+            sampleVideo(4, title = "", displayName = "Trip_2026.mov", bucketName = "Download", relativePath = "Download/"),
+        )
+        assertEquals(listOf(4L), VideoSearch.filterByTitle(extra, "trip").map { it.id })
+        assertEquals(listOf(4L), VideoSearch.filterByTitle(extra, "下载").map { it.id })
+        assertEquals(listOf(4L), VideoSearch.filterByTitle(extra, "trip_2026.mov").map { it.id })
+    }
 }

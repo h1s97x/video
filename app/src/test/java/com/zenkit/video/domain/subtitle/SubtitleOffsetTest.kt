@@ -40,4 +40,13 @@ class SubtitleOffsetTest {
         assertEquals(0L, SubtitleOffset.clamp(0L))
         assertEquals(30_000L, SubtitleOffset.clamp(40_000L))
     }
+
+    @Test
+    fun labelFormatsHalfSecondsAndOneDecimalValues() {
+        assertEquals("字幕延后 1.5 秒", SubtitleOffset.label(1_500L))
+        assertEquals("字幕提前 1.5 秒", SubtitleOffset.label(-1_500L))
+        assertEquals("字幕延后 12.5 秒", SubtitleOffset.label(12_500L))
+        assertEquals("字幕提前 12.5 秒", SubtitleOffset.label(-12_500L))
+        assertEquals("字幕延后 0.1 秒", SubtitleOffset.label(100L))
+    }
 }

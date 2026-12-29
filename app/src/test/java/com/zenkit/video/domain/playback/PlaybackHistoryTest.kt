@@ -76,4 +76,38 @@ class PlaybackHistoryTest {
         assertFalse(tooEarly.hasResumeProgress)
         assertEquals(1, tooEarly.percent)
     }
+
+    @Test
+    fun recordWithOnlyExistingEntryDoesNotGrowList() {
+        val original = listOf(entry(1, playedAtMs = 100L), entry(2, playedAtMs = 200L))
+        val updated = PlaybackHistory.record(original, entry(1, positionMs = 90_000L, playedAtMs = 300L))
+        assertEquals(listOf(1L, 2L), updated.map { it.videoId })
+        assertEquals(90_000L, updated[0].positionMs)
+        assertEquals(300L, updated[0].playedAtMs)
+    }
+
+    @Test
+    fun removeUnknownAndFindDuplicateReturnExpected() {
+        val list = listOf(entry(1), entry(2))
+        assertEquals(list, PlaybackHistory.remove(list, 99L))
+        assertTrue(PlaybackHistory.remove(emptyList(), 1L).isEmpty())
+        val duplicates = listOf(entry(1, positionMs = 10_000L), entry(1, positionMs = 20_000L))
+        assertEquals(10_000L, PlaybackHistory.find(duplicates, 1L)?.positionMs)
+    }
+
+    @Test
+    fun sortRecentHandlesEmptyAndSingleEntry() {
+        assertTrue(PlaybackHistory.sortRecent(emptyList()).isEmpty())
+        val single = listOf(entry(1))
+        assertEquals(single, PlaybackHistory.sortRecent(single))
+    }
+
+    @Test
+    fun recordCapsAtMaxEntriesUsingListOfThirty() {
+        val full = (PlaybackHistory.MAX_ENTRIES downTo 1).map { entry(it.toLong(), playedAtMs = it.toLong()) }
+        val updated = PlaybackHistory.record(full, entry(999, playedAtMs = 9_999L))
+        assertEquals(PlaybackHistory.MAX_ENTRIES, updated.size)
+        assertEquals(999L, updated.first().videoId)
+        assertTrue(updated.none { it.videoId == 1L })
+    }
 }

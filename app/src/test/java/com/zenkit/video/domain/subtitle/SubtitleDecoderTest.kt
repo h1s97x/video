@@ -77,4 +77,40 @@ class SubtitleDecoderTest {
         // 0xC3 单独出现：UTF-8 截断、GBK 尾字节缺失，两种严格解码都失败
         assertNull(SubtitleDecoder.decode(byteArrayOf(0xC3.toByte())))
     }
+
+    @Test
+    fun acceptsExactMaxSizeAndRejectsOneByteLarger() {
+        assertNotNull(SubtitleDecoder.decode(ByteArray(2 * 1024 * 1024) { 'a'.code.toByte() }))
+        assertNull(SubtitleDecoder.decode(ByteArray(2 * 1024 * 1024 + 1) { 'a'.code.toByte() }))
+    }
+
+    @Test
+    fun utf16BomHandlesChineseOnlyContent() {
+        val chinese = "中文字幕测试"
+        val le = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + chinese.toByteArray(Charsets.UTF_16LE)
+        val be = byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + chinese.toByteArray(Charsets.UTF_16BE)
+        assertEquals(chinese, SubtitleDecoder.decode(le))
+        assertEquals(chinese, SubtitleDecoder.decode(be))
+    }
+
+    @Test
+    fun utf8BomWithMalformedBytesFallsBackToLossyDecode() {
+        val bytes = byteArrayOf(
+            0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte(),
+            'A'.code.toByte(), 0xC3.toByte(),
+        )
+        val decoded = SubtitleDecoder.decode(bytes)
+        assertNotNull(decoded)
+        assertTrue(decoded.startsWith("A"))
+    }
+
+    @Test
+    fun binaryNoiseFallsBackInsteadOfCrashing() {
+        // 含少量 0 字节、奇数长度且非合法 UTF-8 / GBK 的数据应返回 null 而不是抛异常
+        assertNull(SubtitleDecoder.decode(byteArrayOf(0x00, 0xFF.toByte(), 0x7F)))
+        val padded = ByteArray(64) { 0x00 } + byteArrayOf(0xFF.toByte())
+        val decoded = SubtitleDecoder.decode(padded)
+        // 大量 0 字节会被视为 UTF-16 严格解码为 NUL 字符，结果含 NUL 时不采用
+        assertTrue(decoded == null || '\u0000' !in decoded)
+    }
 }

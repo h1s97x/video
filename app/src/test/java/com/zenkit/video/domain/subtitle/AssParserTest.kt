@@ -112,4 +112,43 @@ class AssParserTest {
         assertNull(AssParser.parseTimestamp("abc"))
         assertTrue(AssParser.parse("没有任何事件").isEmpty())
     }
+
+    @Test
+    fun lowercaseEventsSectionWithoutFormatUsesDefaultColumns() {
+        val ass = "[events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,默认十列"
+        val cues = AssParser.parse(ass)
+        assertEquals(1, cues.size)
+        assertEquals("默认十列", cues[0].text)
+        assertEquals(1_000L, cues[0].startMs)
+    }
+
+    @Test
+    fun invalidFormatLineFallsBackToDefaultColumns() {
+        val ass = listOf(
+            "[Events]",
+            "Format: Layer, Start, End",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,仍按默认列解析",
+        ).joinToString("\n")
+        assertEquals(listOf("仍按默认列解析"), AssParser.parse(ass).map { it.text })
+    }
+
+    @Test
+    fun stopsReadingEventsAfterNextSectionStarts() {
+        val ass = listOf(
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,段内",
+            "[V4+ Styles]",
+            "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,段外忽略",
+        ).joinToString("\n")
+        assertEquals(listOf("段内"), AssParser.parse(ass).map { it.text })
+    }
+
+    @Test
+    fun stripsHtmlTagsAndHandlesBomCrOnlyInput() {
+        val ass = "\uFEFF[Events]\rFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r" +
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}第一行<font color=\"red\">红</font>\\N第二行"
+        val cue = AssParser.parse(ass).single()
+        assertEquals("第一行红\n第二行", cue.text)
+    }
 }
