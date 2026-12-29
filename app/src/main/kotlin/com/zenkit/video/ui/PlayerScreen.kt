@@ -22,6 +22,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -47,6 +51,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
@@ -76,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -112,6 +118,7 @@ import com.zenkit.video.ui.components.WatchProgressBar
 import com.zenkit.video.ui.components.pressBounce
 import com.zenkit.video.ui.components.rememberHaptics
 import com.zenkit.video.ui.theme.LocalVideoPalette
+import com.zenkit.video.ui.theme.VideoMotion
 import com.zenkit.video.ui.theme.VideoShapes
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -414,20 +421,33 @@ fun PlayerScreen(
             )
         }
 
-        // 3. 错误覆盖层（阻断下层手势；小窗中不显示）
+        // 3. 错误覆盖层（阻断下层手势；小窗中不显示；退出时保留最后文案淡出）
         val error = route.error
-        if (error != null && !inPip) {
-            ErrorOverlay(
-                message = error,
-                onRetry = {
-                    val id = route.currentVideo?.id
-                    if (id != null) {
-                        viewModel.closePlayer()
-                        viewModel.openPlayer(route.queue, id)
-                    }
-                },
-                onClose = onClose,
-            )
+        var lastError by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(error) {
+            if (error != null) lastError = error
+        }
+        AnimatedVisibility(
+            visible = error != null && !inPip,
+            enter = fadeIn(tween(220)) +
+                scaleIn(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.EmphasizedEasing), initialScale = 0.96f),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val shownError = error ?: lastError
+            if (shownError != null) {
+                ErrorOverlay(
+                    message = shownError,
+                    onRetry = {
+                        val id = route.currentVideo?.id
+                        if (id != null) {
+                            viewModel.closePlayer()
+                            viewModel.openPlayer(route.queue, id)
+                        }
+                    },
+                    onClose = onClose,
+                )
+            }
         }
 
         // 4. 字幕叠加层
@@ -467,11 +487,13 @@ fun PlayerScreen(
             )
         }
 
-        // 6. 顶部栏：返回 / 标题与序号 / 横竖屏
+        // 6. 顶部栏：返回 / 标题与序号 / 横竖屏（从上滑入淡入，收起时上滑淡出）
         AnimatedVisibility(
             visible = controlsVisible && error == null && !inPip,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(160)),
+            enter = fadeIn(tween(VideoMotion.FAST_MS)) +
+                slideInVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.StandardEasing)) { -it / 5 },
+            exit = fadeOut(tween(VideoMotion.FAST_MS)) +
+                slideOutVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.StandardEasing)) { -it / 5 },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Row(
@@ -511,10 +533,7 @@ fun PlayerScreen(
                     RoundGlassButton(
                         icon = VideoIcons.Pip,
                         contentDescription = "画中画",
-                        onClick = {
-                            haptics.tick()
-                            onEnterPip()
-                        },
+                        onClick = onEnterPip,
                     )
                     Spacer(Modifier.width(8.dp))
                 }
@@ -526,12 +545,14 @@ fun PlayerScreen(
             }
         }
 
-        // 7. 中间播放控制：上一首 / 播放暂停（播完为重播）/ 下一首
+        // 7. 中间播放控制：上一首 / 播放暂停（播完为重播）/ 下一首（淡入微放大，收起时缩小淡出）
         val showTransport = error == null && !buffering && !inPip && (controlsVisible || route.phase == PlaybackPhase.ENDED)
         AnimatedVisibility(
             visible = showTransport,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(160)),
+            enter = fadeIn(tween(VideoMotion.FAST_MS)) +
+                scaleIn(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.EmphasizedEasing), initialScale = 0.88f),
+            exit = fadeOut(tween(VideoMotion.FAST_MS)) +
+                scaleOut(tween(VideoMotion.FAST_MS, easing = VideoMotion.StandardEasing), targetScale = 0.92f),
             modifier = Modifier.align(Alignment.Center),
         ) {
             Row(
@@ -582,11 +603,13 @@ fun PlayerScreen(
             }
         }
 
-        // 8. 底部控制：进度条 + 倍速 / 循环 / 字幕 / 队列
+        // 8. 底部控制：进度条 + 倍速 / 循环 / 字幕 / 队列（从下滑入淡入，收起时下滑淡出）
         AnimatedVisibility(
             visible = controlsVisible && error == null && !inPip,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(160)),
+            enter = fadeIn(tween(VideoMotion.FAST_MS)) +
+                slideInVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.StandardEasing)) { it / 6 },
+            exit = fadeOut(tween(VideoMotion.FAST_MS)) +
+                slideOutVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.StandardEasing)) { it / 6 },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             val duration = route.durationMs
@@ -657,10 +680,7 @@ fun PlayerScreen(
                         text = route.repeatMode.label,
                         icon = if (route.repeatMode == RepeatMode.ONE) VideoIcons.RepeatOne else VideoIcons.RepeatAll,
                         active = route.repeatMode != RepeatMode.OFF,
-                        onClick = {
-                            haptics.tick()
-                            viewModel.cycleRepeat()
-                        },
+                        onClick = viewModel::cycleRepeat,
                     )
                     GlassChip(
                         text = when {
@@ -682,11 +702,21 @@ fun PlayerScreen(
             }
         }
 
-        // 9. 续播提示
-        if (route.resumeFromMs > 0L && error == null && !inPip) {
+        // 9. 续播提示：轻推滑入淡入，收起时回落淡出（退出动画期间保留最后时间）
+        var lastResumeMs by remember { mutableStateOf(route.resumeFromMs) }
+        LaunchedEffect(route.resumeFromMs) {
+            if (route.resumeFromMs > 0L) lastResumeMs = route.resumeFromMs
+        }
+        AnimatedVisibility(
+            visible = route.resumeFromMs > 0L && error == null && !inPip,
+            enter = fadeIn(tween(200)) +
+                slideInVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.EmphasizedEasing)) { -it / 2 },
+            exit = fadeOut(tween(VideoMotion.FAST_MS)) +
+                slideOutVertically(tween(VideoMotion.FAST_MS, easing = VideoMotion.StandardEasing)) { -it / 2 },
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 64.dp)
                     .clip(VideoShapes.Pill)
@@ -695,7 +725,7 @@ fun PlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "已从 ${VideoFormatter.formatDuration(route.resumeFromMs)} 继续播放",
+                    text = "已从 ${VideoFormatter.formatDuration(if (route.resumeFromMs > 0L) route.resumeFromMs else lastResumeMs)} 继续播放",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
                 )
@@ -722,44 +752,56 @@ fun PlayerScreen(
             }
         }
 
-        // 10. 手势 / 双击 / 横竖屏 HUD
-        val currentHud = hud
-        if (currentHud != null && error == null && !inPip) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 96.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xB3000000))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (currentHud.icon != null) {
-                    Icon(
-                        imageVector = currentHud.icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = Color.White,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Column {
-                    Text(
-                        text = currentHud.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                    )
-                    val fraction = currentHud.fraction
-                    if (fraction != null) {
-                        Spacer(Modifier.height(6.dp))
-                        WatchProgressBar(
-                            fraction = fraction,
-                            modifier = Modifier.width(120.dp),
-                            height = 3.dp,
-                            trackColor = Color(0x4DFFFFFF),
-                            color = Color.White,
+        // 10. 手势 / 双击 / 横竖屏 HUD：淡入微放大，消失时保留最后内容缩退淡出
+        var lastHud by remember { mutableStateOf<PlayerHud?>(null) }
+        LaunchedEffect(hud) {
+            if (hud != null) lastHud = hud
+        }
+        AnimatedVisibility(
+            visible = hud != null && error == null && !inPip,
+            enter = fadeIn(tween(120)) +
+                scaleIn(tween(VideoMotion.FAST_MS, easing = VideoMotion.EmphasizedEasing), initialScale = 0.92f),
+            exit = fadeOut(tween(140)) +
+                scaleOut(tween(140, easing = VideoMotion.StandardEasing), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            val currentHud = hud ?: lastHud
+            if (currentHud != null) {
+                Row(
+                    modifier = Modifier
+                        .padding(top = 96.dp)
+                        .clip(VideoShapes.Inset)
+                        .background(Color(0xB3000000))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (currentHud.icon != null) {
+                        Icon(
+                            imageVector = currentHud.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = Color.White,
                         )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Column {
+                        Text(
+                            text = currentHud.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        val fraction = currentHud.fraction
+                        if (fraction != null) {
+                            Spacer(Modifier.height(6.dp))
+                            WatchProgressBar(
+                                fraction = fraction,
+                                modifier = Modifier.width(120.dp),
+                                height = 3.dp,
+                                trackColor = Color(0x4DFFFFFF),
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }
@@ -771,6 +813,7 @@ fun PlayerScreen(
             ModalBottomSheet(
                 onDismissRequest = { sheet = null },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                shape = VideoShapes.Sheet,
                 containerColor = palette.surfaceHigh,
                 contentColor = palette.text,
                 dragHandle = { BottomSheetDefaults.DragHandle(color = palette.muted.copy(alpha = 0.45f)) },
@@ -844,6 +887,7 @@ private fun RoundGlassButton(
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
     Box(
         modifier = modifier
             .size(42.dp)
@@ -854,7 +898,10 @@ private fun RoundGlassButton(
                 interactionSource = interaction,
                 indication = ripple(color = Color.White.copy(alpha = 0.22f)),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptics.tick()
+                    onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -916,6 +963,7 @@ private fun GlassChip(
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
     val contentColor = if (active) Color(0xFF141414) else Color.White
     Row(
         modifier = modifier
@@ -926,7 +974,10 @@ private fun GlassChip(
                 interactionSource = interaction,
                 indication = ripple(color = if (active) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.2f)),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptics.tick()
+                    onClick()
+                },
             )
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1053,16 +1104,22 @@ private fun SpeedSheet(
         PlaybackSpeed.OPTIONS.forEach { option ->
             val selected = abs(option - selectedSpeed) < 0.001f
             val interaction = remember(option) { MutableInteractionSource() }
+            val haptics = rememberHaptics()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .pressBounce(interaction, pressedScale = 0.97f)
+                    .clip(VideoShapes.Inset)
                     .background(if (selected) palette.accentSoft else Color.Transparent)
-                    .clickable(
+                    .selectable(
+                        selected = selected,
                         interactionSource = interaction,
                         indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
-                        role = Role.Button,
-                        onClick = { onSelect(option) },
+                        role = Role.RadioButton,
+                        onClick = {
+                            if (selected) haptics.tick()
+                            onSelect(option)
+                        },
                     )
                     .padding(horizontal = 14.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1140,16 +1197,22 @@ private fun QueueSheet(
             itemsIndexed(items = route.queue, key = { _, item -> item.id }) { index, item ->
                 val current = index == route.index
                 val interaction = remember(item.id) { MutableInteractionSource() }
+                val haptics = rememberHaptics()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .animateItem()
+                        .pressBounce(interaction, pressedScale = 0.97f)
+                        .clip(VideoShapes.Tile)
                         .background(if (current) palette.accentSoft else Color.Transparent)
                         .clickable(
                             interactionSource = interaction,
                             indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
                             role = Role.Button,
-                            onClick = { onSelect(index) },
+                            onClick = {
+                                haptics.tick()
+                                onSelect(index)
+                            },
                         )
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1205,6 +1268,7 @@ private fun SubtitleSheet(
     onRequestAllFilesAccess: () -> Unit,
 ) {
     val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1224,7 +1288,7 @@ private fun SubtitleSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(VideoShapes.Inset)
                         .background(palette.surface)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1264,12 +1328,16 @@ private fun SubtitleSheet(
                     color = palette.danger,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .pressBounce(clearInteraction, pressedScale = 0.97f)
+                        .clip(VideoShapes.Inset)
                         .clickable(
                             interactionSource = clearInteraction,
                             indication = ripple(color = palette.danger.copy(alpha = 0.15f)),
                             role = Role.Button,
-                            onClick = onClear,
+                            onClick = {
+                                haptics.tick()
+                                onClear()
+                            },
                         )
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 )
@@ -1281,7 +1349,7 @@ private fun SubtitleSheet(
                     color = palette.muted,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(VideoShapes.Inset)
                         .background(palette.surface)
                         .padding(14.dp),
                 )
@@ -1292,7 +1360,7 @@ private fun SubtitleSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(VideoShapes.Inset)
                             .background(palette.surfaceAlt)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     ) {
@@ -1307,14 +1375,18 @@ private fun SubtitleSheet(
                             style = MaterialTheme.typography.labelLarge,
                             color = palette.accent,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .pressBounce(accessInteraction, pressedScale = 0.96f)
+                                .clip(VideoShapes.Pill)
                                 .clickable(
                                     interactionSource = accessInteraction,
                                     indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
                                     role = Role.Button,
-                                    onClick = onRequestAllFilesAccess,
+                                    onClick = {
+                                        haptics.tick()
+                                        onRequestAllFilesAccess()
+                                    },
                                 )
-                                .padding(vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
                 }
@@ -1325,7 +1397,14 @@ private fun SubtitleSheet(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = 48.dp)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = VideoShapes.Pill,
+                    clip = false,
+                    ambientColor = palette.accent.copy(alpha = 0.45f),
+                    spotColor = palette.accent.copy(alpha = 0.5f),
+                )
                 .pressBounce(pickInteraction, pressedScale = 0.96f)
                 .clip(VideoShapes.Pill)
                 .background(palette.accent)
@@ -1333,8 +1412,12 @@ private fun SubtitleSheet(
                     interactionSource = pickInteraction,
                     indication = ripple(color = palette.onAccent.copy(alpha = 0.2f)),
                     role = Role.Button,
-                    onClick = onPick,
-                ),
+                    onClick = {
+                        haptics.tick()
+                        onPick()
+                    },
+                )
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(

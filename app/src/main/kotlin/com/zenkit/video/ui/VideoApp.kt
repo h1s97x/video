@@ -14,6 +14,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -167,7 +169,7 @@ private fun VideoContent(
             }
         }
 
-        // 全屏播放器浮层：淡入进场，退出时保留最后内容淡出
+        // 全屏播放器浮层：淡入并从下方轻推上来进场，退出时保留最后内容淡出回落
         val player = state.player
         var lastPlayer by remember { mutableStateOf<PlayerRoute?>(null) }
         LaunchedEffect(player) {
@@ -175,8 +177,10 @@ private fun VideoContent(
         }
         AnimatedVisibility(
             visible = player != null,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(220)) +
+                slideInVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.EmphasizedEasing)) { height -> height / 20 },
+            exit = fadeOut(tween(180)) +
+                slideOutVertically(tween(VideoMotion.FAST_MS, easing = VideoMotion.StandardEasing)) { height -> height / 28 },
             modifier = Modifier.fillMaxSize(),
         ) {
             val shown = player ?: lastPlayer
