@@ -14,6 +14,7 @@ import com.zenkit.video.domain.gesture.GestureMath
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.ResumePolicy
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleCue
@@ -61,6 +62,9 @@ class VideoViewModel(
     private var playbackSpeed: Float =
         PlaybackSpeed.sanitize(runCatching { preferences.loadPlaybackSpeed() }.getOrDefault(PlaybackSpeed.DEFAULT))
 
+    private val initialRepeatMode: RepeatMode =
+        runCatching { preferences.loadRepeatMode() }.getOrDefault(RepeatMode.DEFAULT)
+
     private var scaleMode: VideoScaleMode =
         runCatching { preferences.loadScaleMode() }.getOrDefault(VideoScaleMode.DEFAULT)
 
@@ -99,6 +103,10 @@ class VideoViewModel(
 
     init {
         player.addListener(playerListener)
+        // 恢复上次选择的循环模式（默认顺序播放无需下发，内核初始即为 OFF）
+        if (initialRepeatMode != RepeatMode.DEFAULT) {
+            runCatching { player.setRepeatMode(initialRepeatMode) }
+        }
     }
 
     // ---------- 扫描与浏览 ----------
@@ -278,9 +286,12 @@ class VideoViewModel(
         player.setSpeed(sanitized)
     }
 
+    /** 在 顺序播放 → 列表循环 → 单曲循环 间切换，并持久化以便下次启动沿用。 */
     fun cycleRepeat() {
         val current = _state.value.player?.repeatMode ?: player.snapshot.repeatMode
-        player.setRepeatMode(current.next())
+        val next = current.next()
+        player.setRepeatMode(next)
+        runCatching { preferences.saveRepeatMode(next) }
     }
 
     /** 长按屏幕临时切到 2× 倍速（不修改并持久化用户倍速设置）。 */

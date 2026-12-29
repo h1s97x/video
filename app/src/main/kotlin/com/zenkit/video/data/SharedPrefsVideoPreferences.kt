@@ -6,9 +6,10 @@ import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.playback.HistoryCodec
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackSpeed
+import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
 
-/** 播放历史、倍速、画面缩放、视频库排序与手势引导标记的 SharedPreferences 持久化。 */
+/** 播放历史、倍速、循环模式、画面缩放、视频库排序与手势引导标记的 SharedPreferences 持久化。 */
 class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -25,6 +26,13 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
 
     override fun savePlaybackSpeed(speed: Float) {
         prefs.edit().putFloat(KEY_PLAYBACK_SPEED, PlaybackSpeed.sanitize(speed)).apply()
+    }
+
+    override fun loadRepeatMode(): RepeatMode =
+        RepeatMode.fromStored(prefs.getInt(KEY_REPEAT_MODE, RepeatMode.DEFAULT.ordinal))
+
+    override fun saveRepeatMode(mode: RepeatMode) {
+        prefs.edit().putInt(KEY_REPEAT_MODE, mode.ordinal).apply()
     }
 
     override fun loadScaleMode(): VideoScaleMode =
@@ -51,6 +59,7 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         const val PREFS_NAME = "video_prefs"
         const val KEY_HISTORY = "history"
         const val KEY_PLAYBACK_SPEED = "playback_speed"
+        const val KEY_REPEAT_MODE = "repeat_mode"
         const val KEY_SCALE_MODE = "scale_mode"
         const val KEY_SORT = "sort"
         const val KEY_GESTURE_GUIDE_SEEN = "gesture_guide_seen"

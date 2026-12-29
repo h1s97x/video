@@ -47,6 +47,13 @@ enum class RepeatMode(val label: String) {
         ALL -> ONE
         ONE -> OFF
     }
+
+    companion object {
+        val DEFAULT: RepeatMode = OFF
+
+        /** 从持久化的序号还原，非法值回退顺序播放。 */
+        fun fromStored(value: Int): RepeatMode = entries.getOrNull(value) ?: DEFAULT
+    }
 }
 
 /** 播放队列的纯规则：上一首 / 下一首 / 自动连播的目标下标。 */

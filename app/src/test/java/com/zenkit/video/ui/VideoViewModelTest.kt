@@ -53,11 +53,13 @@ class VideoViewModelTest {
     private class FakePreferences : VideoPreferences {
         var history: List<HistoryEntry> = emptyList()
         var speed: Float = PlaybackSpeed.DEFAULT
+        var repeatMode: RepeatMode = RepeatMode.DEFAULT
         var scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT
         var sort: VideoSort = VideoSort.DEFAULT
         var gestureGuideSeen: Boolean = false
         var saveHistoryCount: Int = 0
         var saveSpeedCount: Int = 0
+        var saveRepeatModeCount: Int = 0
         var saveScaleModeCount: Int = 0
         var saveSortCount: Int = 0
         var saveGestureGuideSeenCount: Int = 0
@@ -72,6 +74,12 @@ class VideoViewModelTest {
         override fun savePlaybackSpeed(speed: Float) {
             this.speed = speed
             saveSpeedCount++
+        }
+
+        override fun loadRepeatMode(): RepeatMode = repeatMode
+        override fun saveRepeatMode(mode: RepeatMode) {
+            repeatMode = mode
+            saveRepeatModeCount++
         }
 
         override fun loadScaleMode(): VideoScaleMode = scaleMode
@@ -256,6 +264,7 @@ class VideoViewModelTest {
         videos: List<VideoItem> = emptyList(),
         history: List<HistoryEntry> = emptyList(),
         speed: Float = PlaybackSpeed.DEFAULT,
+        repeatMode: RepeatMode = RepeatMode.DEFAULT,
         scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
         sort: VideoSort = VideoSort.DEFAULT,
         gestureGuideSeen: Boolean = false,
@@ -265,6 +274,7 @@ class VideoViewModelTest {
         val prefs = FakePreferences().apply {
             this.history = history
             this.speed = speed
+            this.repeatMode = repeatMode
             this.scaleMode = scaleMode
             this.sort = sort
             this.gestureGuideSeen = gestureGuideSeen
@@ -1376,5 +1386,33 @@ class VideoViewModelTest {
         assertFalse(env.vm.state.value.showGestureGuide)
         assertEquals(0, env.prefs.saveGestureGuideSeenCount)
         assertTrue(env.prefs.gestureGuideSeen)
+    }
+
+    // ---------- 循环模式持久化 ----------
+
+    @Test
+    fun cycleRepeatPersistsModeAndRestoresOnNextLaunch() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.vm.cycleRepeat()
+        assertEquals(RepeatMode.ALL, env.prefs.repeatMode)
+        assertEquals(1, env.prefs.saveRepeatModeCount)
+
+        // 模拟进程重建：新 ViewModel 读取持久化模式并下发给内核
+        val restarted = newEnv(videos = listOf(sampleVideo(1)), repeatMode = env.prefs.repeatMode)
+        assertTrue(restarted.player.calls.contains("repeat:ALL"))
+        restarted.vm.refresh()
+        restarted.vm.openPlayer(restarted.vm.state.value.libraryQueue, 1L)
+        assertEquals(RepeatMode.ALL, restarted.vm.state.value.player?.repeatMode)
+    }
+
+    @Test
+    fun defaultRepeatModeIsNotSentToPlayerOnStartup() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        assertTrue(env.player.calls.none { it.startsWith("repeat:") })
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(RepeatMode.OFF, env.vm.state.value.player?.repeatMode)
     }
 }

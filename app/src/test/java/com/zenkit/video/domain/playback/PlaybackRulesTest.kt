@@ -60,6 +60,18 @@ class PlaybackRulesTest {
     }
 
     @Test
+    fun repeatModeRestoresFromStoredOrdinalAndFallsBack() {
+        assertEquals(RepeatMode.OFF, RepeatMode.DEFAULT)
+        RepeatMode.entries.forEach { mode ->
+            assertEquals(mode, RepeatMode.fromStored(mode.ordinal))
+        }
+        assertEquals(RepeatMode.DEFAULT, RepeatMode.fromStored(-1))
+        assertEquals(RepeatMode.DEFAULT, RepeatMode.fromStored(RepeatMode.entries.size))
+        assertEquals(RepeatMode.DEFAULT, RepeatMode.fromStored(Int.MAX_VALUE))
+        assertEquals(RepeatMode.DEFAULT, RepeatMode.fromStored(Int.MIN_VALUE))
+    }
+
+    @Test
     fun clampIndexHandlesEmptyAndOutOfRange() {
         assertEquals(0, PlaybackQueue.clampIndex(3, 0))
         assertEquals(0, PlaybackQueue.clampIndex(-1, 3))
