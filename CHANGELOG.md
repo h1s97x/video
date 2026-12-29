@@ -15,6 +15,7 @@ The format is based on Keep a Changelog.
 
 ### Changed
 
+- 视频库视觉与动效升级：四个列表（全部 / 目录 / 最近 / 搜索）与目录详情统一加入错峰入场（`staggeredAppear` + `animateItem`），首次加载由居中转圈改为与真实卡片同尺寸的闪光骨架屏（`LibrarySkeleton`），目录顶栏进出改为横向滑入滑出转场；各页签与目录详情的 `LazyListState` 提升到页面级并用 `rememberSaveable` 保存，刷新、切页签、开关搜索后保留滚动位置，搜索关键词变化时结果列表回到顶部。
 - 动效与交互反馈基础：`VideoMotion` 新增列表错峰入场参数（相邻 28ms 步进、单项 320ms、仅前 10 项参与、上移 28dp），按压缩放弹簧由 `0.55 / StiffnessMediumLow` 收紧为 `0.58 / 700` 使回弹更跟手；`VideoShapes` 新增 `Tile`（面板行条目 14dp）、`Inset`（面板说明卡 16dp）圆角 token 并让 `Badge` 与 `Pill` 共用定义；新增 `Modifier.staggeredAppear` 错峰入场；`FilterPill` 补充 `selected` 无障碍语义；`RoundIconButton` 点击增加轻触感反馈。
 - 深色模式冷启动适配：新增 `values/colors.xml`（`window_background=#FFE3E4E6`）与 `values-night/colors.xml`（`#FF1E1E20`），`values/themes.xml` 与新增的 `values-night/themes.xml`（深色父主题 `android:Theme.Material.NoActionBar`）把 `android:windowBackground` 指向 `@color/window_background`，与 `VideoTheme` 的浅 / 深背景色一致，消除启动白闪与首帧前白底（与首批 v2 应用的 gallery 做法一致）。
 - 应用退到后台 / 画中画时不再暂停播放，改为只保存当前位置，由前台服务与通知栏继续控制播放（`VideoViewModel.onAppBackgrounded` 与 `MainActivity.onStop`）；文件选择器打开期间仍跳过。

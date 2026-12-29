@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,10 +38,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +53,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,14 +65,15 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.ui.components.DayHeader
 import com.zenkit.video.ui.components.EmptyState
 import com.zenkit.video.ui.components.FilterPill
-import com.zenkit.video.ui.components.LoadingBlock
 import com.zenkit.video.ui.components.RoundIconButton
+import com.zenkit.video.ui.components.ShimmerBox
 import com.zenkit.video.ui.components.VideoBadge
 import com.zenkit.video.ui.components.VideoIcons
 import com.zenkit.video.ui.components.VideoThumbnail
 import com.zenkit.video.ui.components.WatchProgressBar
 import com.zenkit.video.ui.components.pressBounce
 import com.zenkit.video.ui.components.rememberHaptics
+import com.zenkit.video.ui.components.staggeredAppear
 import com.zenkit.video.ui.theme.LocalVideoPalette
 import com.zenkit.video.ui.theme.VideoMotion
 import com.zenkit.video.ui.theme.VideoShapes
@@ -92,9 +101,25 @@ fun VideoLibraryScreen(
 ) {
     val palette = LocalVideoPalette.current
     val folderRoute = state.folderOpen
+    val inFolder = folderRoute != null && !state.searchActive
 
     // 进度查表：videoId → 历史记录（决定卡片上的进度条与最近播放状态）
     val historyById = remember(state.history) { state.history.associateBy { it.videoId } }
+
+    // 各列表的滚动位置提升到页面级：刷新、切页签、开关搜索、进出目录后都保留原来的位置
+    val allListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val folderListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val recentListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val searchListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val folderDetailListState = rememberSaveable(folderRoute?.folderKey, saver = LazyListState.Saver) {
+        LazyListState()
+    }
+    // 搜索关键词变化时结果列表回到顶部
+    LaunchedEffect(state.query) {
+        if (state.searchActive && state.query.isNotBlank() && searchListState.firstVisibleItemIndex > 0) {
+            searchListState.scrollToItem(0)
+        }
+    }
 
     // 内容切换（页签 / 搜索态 / 目录详情 / 首次加载完成）时轻微淡入上浮
     val contentAlpha = remember { Animatable(1f) }
@@ -106,36 +131,74 @@ fun VideoLibraryScreen(
         contentShift.animateTo(0f, VideoMotion.enterTween())
     }
 
+    // 顶栏三态：视频库 / 搜索 / 目录详情；目录详情进入退出时横向滑入滑出
+    val headerMode = when {
+        inFolder -> HeaderMode.FOLDER
+        state.searchActive -> HeaderMode.SEARCH
+        else -> HeaderMode.LIBRARY
+    }
+    val folderData = if (folderRoute != null) {
+        FolderHeaderData(
+            route = folderRoute,
+            count = state.folderVideos.size,
+            totalSizeBytes = state.folderVideos.sumOf { it.sizeBytes },
+        )
+    } else {
+        null
+    }
+    // 目录关闭后顶栏还要滑出：保留最后一次的目录信息用于退场动画
+    var lastFolderData by remember { mutableStateOf<FolderHeaderData?>(null) }
+    SideEffect { if (folderData != null) lastFolderData = folderData }
+
     Column(modifier = modifier.fillMaxSize().background(palette.background)) {
-        if (folderRoute != null && !state.searchActive) {
-            FolderDetailHeader(
-                route = folderRoute,
-                count = state.folderVideos.size,
-                totalSizeBytes = state.folderVideos.sumOf { it.sizeBytes },
-                onBack = onCloseFolder,
-            )
-        } else {
-            AnimatedContent(
-                targetState = state.searchActive,
-                transitionSpec = {
-                    fadeIn(VideoMotion.mediumTween()) togetherWith fadeOut(VideoMotion.fastTween())
-                },
-                label = "libraryHeader",
-            ) { searching ->
-                if (searching) {
-                    SearchBarRow(
-                        query = state.query,
-                        onQuery = onSearchQuery,
-                        onClose = onCloseSearch,
-                    )
-                } else {
-                    LibraryHeader(
-                        state = state,
-                        onRefresh = onRefresh,
-                        onSearch = onToggleSearch,
-                        onSelectTab = onSelectTab,
-                    )
+        AnimatedContent(
+            targetState = headerMode,
+            transitionSpec = {
+                val enteringFolder = targetState == HeaderMode.FOLDER && initialState != HeaderMode.FOLDER
+                val leavingFolder = initialState == HeaderMode.FOLDER && targetState != HeaderMode.FOLDER
+                when {
+                    enteringFolder -> (
+                        slideInHorizontally(VideoMotion.mediumTween()) { width -> width / 4 } +
+                            fadeIn(VideoMotion.fastTween())
+                        ) togetherWith (
+                        slideOutHorizontally(VideoMotion.fastTween()) { width -> -width / 5 } +
+                            fadeOut(VideoMotion.fastTween())
+                        )
+                    leavingFolder -> (
+                        slideInHorizontally(VideoMotion.mediumTween()) { width -> -width / 4 } +
+                            fadeIn(VideoMotion.fastTween())
+                        ) togetherWith (
+                        slideOutHorizontally(VideoMotion.fastTween()) { width -> width / 5 } +
+                            fadeOut(VideoMotion.fastTween())
+                        )
+                    else -> fadeIn(VideoMotion.mediumTween()) togetherWith fadeOut(VideoMotion.fastTween())
                 }
+            },
+            label = "libraryHeader",
+        ) { mode ->
+            when (mode) {
+                HeaderMode.FOLDER -> {
+                    val data = folderData ?: lastFolderData
+                    if (data != null) {
+                        FolderDetailHeader(
+                            route = data.route,
+                            count = data.count,
+                            totalSizeBytes = data.totalSizeBytes,
+                            onBack = onCloseFolder,
+                        )
+                    }
+                }
+                HeaderMode.SEARCH -> SearchBarRow(
+                    query = state.query,
+                    onQuery = onSearchQuery,
+                    onClose = onCloseSearch,
+                )
+                HeaderMode.LIBRARY -> LibraryHeader(
+                    state = state,
+                    onRefresh = onRefresh,
+                    onSearch = onToggleSearch,
+                    onSelectTab = onSelectTab,
+                )
             }
         }
 
@@ -149,16 +212,20 @@ fun VideoLibraryScreen(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            if (folderRoute != null && !state.searchActive) {
+            if (state.loading && !state.scanned) {
+                LibrarySkeleton()
+            } else if (inFolder) {
                 FolderDetailList(
                     videos = state.folderVideos,
                     historyById = historyById,
+                    listState = folderDetailListState,
                     onPlay = { video -> onPlay(state.folderVideos, video.id) },
                 )
             } else if (state.searchActive) {
                 SearchContent(
                     state = state,
                     historyById = historyById,
+                    listState = searchListState,
                     onPlay = { video -> onPlay(state.searchResults, video.id) },
                 )
             } else {
@@ -166,12 +233,70 @@ fun VideoLibraryScreen(
                     VideoTab.ALL -> AllTabContent(
                         state = state,
                         historyById = historyById,
+                        listState = allListState,
                         onPlay = { video -> onPlay(state.timelineQueue, video.id) },
                     )
-                    VideoTab.FOLDERS -> FoldersTabContent(state = state, onOpenFolder = onOpenFolder)
+                    VideoTab.FOLDERS -> FoldersTabContent(
+                        state = state,
+                        listState = folderListState,
+                        onOpenFolder = onOpenFolder,
+                    )
                     VideoTab.RECENT -> RecentTabContent(
                         state = state,
+                        listState = recentListState,
                         onPlay = { video -> onPlay(state.recent.map { it.video }, video.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 顶栏当前形态。 */
+private enum class HeaderMode { LIBRARY, SEARCH, FOLDER }
+
+/** 目录顶栏数据（退出动画期间用于保留最后内容）。 */
+private data class FolderHeaderData(
+    val route: FolderRoute,
+    val count: Int,
+    val totalSizeBytes: Long,
+)
+
+/** 首次加载时的骨架占位：与真实视频卡片相同的尺寸与圆角，避免转圈时的版面跳动。 */
+@Composable
+private fun LibrarySkeleton() {
+    val palette = LocalVideoPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            .padding(top = 8.dp, bottom = 28.dp)
+            .semantics { contentDescription = "正在读取视频" },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        repeat(5) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(VideoShapes.Card)
+                    .background(palette.surface)
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShimmerBox(
+                    modifier = Modifier.width(132.dp).height(74.dp),
+                    shape = VideoShapes.Thumb,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    ShimmerBox(
+                        modifier = Modifier.fillMaxWidth(0.72f).height(14.dp),
+                        shape = VideoShapes.Pill,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    ShimmerBox(
+                        modifier = Modifier.fillMaxWidth(0.5f).height(11.dp),
+                        shape = VideoShapes.Pill,
                     )
                 }
             }
@@ -404,31 +529,45 @@ private fun FolderDetailHeader(
 private fun AllTabContent(
     state: VideoUiState,
     historyById: Map<Long, HistoryEntry>,
+    listState: LazyListState,
     onPlay: (VideoItem) -> Unit,
 ) {
-    when {
-        state.loading && !state.scanned -> LoadingBlock("正在读取视频…")
-        state.videos.isEmpty() -> EmptyState(
+    // 跨日期分组的全局序号，用于卡片错峰入场
+    val indexById = remember(state.sections) {
+        val map = HashMap<Long, Int>()
+        var index = 0
+        state.sections.forEach { section ->
+            section.items.forEach { video -> map[video.id] = index++ }
+        }
+        map
+    }
+    if (state.videos.isEmpty()) {
+        EmptyState(
             icon = VideoIcons.Film,
             title = "暂无视频",
             description = "把视频放进手机存储后，点击右上角刷新即可看到。",
         )
-        else -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            state.sections.forEach { section ->
-                item(key = "day-${section.epochDay}") {
-                    DayHeader(title = section.title, count = section.items.size)
-                }
-                items(items = section.items, key = { it.id }) { video ->
-                    VideoCard(
-                        video = video,
-                        progress = historyById[video.id],
-                        onClick = { onPlay(video) },
-                    )
-                }
+        return
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        state.sections.forEach { section ->
+            item(key = "day-${section.epochDay}") {
+                DayHeader(title = section.title, count = section.items.size)
+            }
+            items(items = section.items, key = { it.id }) { video ->
+                VideoCard(
+                    video = video,
+                    progress = historyById[video.id],
+                    onClick = { onPlay(video) },
+                    modifier = Modifier
+                        .animateItem()
+                        .staggeredAppear(index = indexById[video.id] ?: 0, key = video.id),
+                )
             }
         }
     }
@@ -437,6 +576,7 @@ private fun AllTabContent(
 @Composable
 private fun FoldersTabContent(
     state: VideoUiState,
+    listState: LazyListState,
     onOpenFolder: (VideoFolder) -> Unit,
 ) {
     if (state.folders.isEmpty()) {
@@ -449,11 +589,18 @@ private fun FoldersTabContent(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(items = state.folders, key = { it.key }) { folder ->
-            FolderCard(folder = folder, onClick = { onOpenFolder(folder) })
+        itemsIndexed(items = state.folders, key = { _, folder -> folder.key }) { index, folder ->
+            FolderCard(
+                folder = folder,
+                onClick = { onOpenFolder(folder) },
+                modifier = Modifier
+                    .animateItem()
+                    .staggeredAppear(index = index, key = folder.key),
+            )
         }
     }
 }
@@ -461,6 +608,7 @@ private fun FoldersTabContent(
 @Composable
 private fun RecentTabContent(
     state: VideoUiState,
+    listState: LazyListState,
     onPlay: (VideoItem) -> Unit,
 ) {
     if (state.recent.isEmpty()) {
@@ -473,11 +621,18 @@ private fun RecentTabContent(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(items = state.recent, key = { it.video.id }) { item ->
-            RecentCard(item = item, onClick = { onPlay(item.video) })
+        itemsIndexed(items = state.recent, key = { _, item -> item.video.id }) { index, item ->
+            RecentCard(
+                item = item,
+                onClick = { onPlay(item.video) },
+                modifier = Modifier
+                    .animateItem()
+                    .staggeredAppear(index = index, key = item.video.id),
+            )
         }
     }
 }
@@ -486,6 +641,7 @@ private fun RecentTabContent(
 private fun SearchContent(
     state: VideoUiState,
     historyById: Map<Long, HistoryEntry>,
+    listState: LazyListState,
     onPlay: (VideoItem) -> Unit,
 ) {
     val query = state.query
@@ -503,6 +659,7 @@ private fun SearchContent(
         )
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -514,11 +671,14 @@ private fun SearchContent(
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                 )
             }
-            items(items = results, key = { it.id }) { video ->
+            itemsIndexed(items = results, key = { _, video -> video.id }) { index, video ->
                 VideoCard(
                     video = video,
                     progress = historyById[video.id],
                     onClick = { onPlay(video) },
+                    modifier = Modifier
+                        .animateItem()
+                        .staggeredAppear(index = index, key = video.id),
                 )
             }
         }
@@ -529,6 +689,7 @@ private fun SearchContent(
 private fun FolderDetailList(
     videos: List<VideoItem>,
     historyById: Map<Long, HistoryEntry>,
+    listState: LazyListState,
     onPlay: (VideoItem) -> Unit,
 ) {
     if (videos.isEmpty()) {
@@ -541,14 +702,18 @@ private fun FolderDetailList(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(items = videos, key = { it.id }) { video ->
+        itemsIndexed(items = videos, key = { _, video -> video.id }) { index, video ->
             VideoCard(
                 video = video,
                 progress = historyById[video.id],
                 onClick = { onPlay(video) },
+                modifier = Modifier
+                    .animateItem()
+                    .staggeredAppear(index = index, key = video.id),
             )
         }
     }
@@ -562,13 +727,14 @@ private fun VideoCard(
     video: VideoItem,
     progress: HistoryEntry?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalVideoPalette.current
     val haptics = rememberHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val shownProgress = progress?.takeIf { it.positionMs > 0L }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .pressBounce(interactionSource, pressedScale = 0.97f)
             .clip(VideoShapes.Card)
@@ -645,12 +811,13 @@ private fun VideoCard(
 private fun FolderCard(
     folder: VideoFolder,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalVideoPalette.current
     val haptics = rememberHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .pressBounce(interactionSource, pressedScale = 0.97f)
             .clip(VideoShapes.Card)
@@ -717,6 +884,7 @@ private fun FolderCard(
 private fun RecentCard(
     item: RecentItem,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalVideoPalette.current
     val haptics = rememberHaptics()
@@ -730,7 +898,7 @@ private fun RecentCard(
     }
     val zone = remember { ZoneId.systemDefault() }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .pressBounce(interactionSource, pressedScale = 0.97f)
             .clip(VideoShapes.Card)
