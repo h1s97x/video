@@ -52,6 +52,7 @@ The format is based on Keep a Changelog.
 - WebVTT 头部前有空行时首条字幕丢失：`VttParser` 跳过文件开头的空行后再识别 `WEBVTT` 头，头部与紧随其后的字幕之间没有空行时也能正确解析；新增 3 个单测。
 - 倍速持久化失败时当前播放被中断：`VideoViewModel.setSpeed` 与其他偏好写入一致改为容错处理，存储异常只忽略持久化、仍把新倍速应用到播放内核；字幕解码失败提示补充 UTF-16 编码说明，与 `SubtitleDecoder` 实际支持的 UTF-8 / UTF-16 / GBK 一致。
 - 纯逻辑层单测补齐：为 domain / data 层的解析器、编解码、手势换算、排序分组、时间轴、权限与缩略图缓存补齐边界 / 异常 / 空态用例（单测总数 221 → 297）。
+- 同名视频跨目录串用字幕：`SubtitleMatcher` 新增 `isSameFolder`（忽略大小写、首尾斜杠与反斜杠），`MediaStoreVideoSource.findSidecarSubtitles` 在多个同名候选里优先只取与视频同目录的字幕，同目录没有候选或系统未提供目录信息时退回仅按文件名匹配；新增 2 个单测。
 
 ## [0.0.1] - 2026-12-29
 
