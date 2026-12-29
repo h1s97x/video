@@ -70,7 +70,13 @@ class VideoViewModel(
     private val initialSort: VideoSort =
         runCatching { preferences.loadSort() }.getOrDefault(VideoSort.DEFAULT)
 
-    private val _state = MutableStateFlow(VideoUiState(history = initialHistory, sort = initialSort))
+    /** 首次进入播放器时显示手势引导；用户关闭后持久化，后续不再显示。 */
+    private val initialGestureGuide: Boolean =
+        !runCatching { preferences.loadGestureGuideSeen() }.getOrDefault(false)
+
+    private val _state = MutableStateFlow(
+        VideoUiState(history = initialHistory, sort = initialSort, showGestureGuide = initialGestureGuide),
+    )
     val state: StateFlow<VideoUiState> = _state.asStateFlow()
 
     private var loadJob: Job? = null
@@ -167,6 +173,13 @@ class VideoViewModel(
             )
         }
         runCatching { preferences.saveSort(sort) }
+    }
+
+    /** 关闭首次进入播放器的手势引导层并记住已读状态。 */
+    fun dismissGestureGuide() {
+        if (!_state.value.showGestureGuide) return
+        _state.update { it.copy(showGestureGuide = false) }
+        runCatching { preferences.saveGestureGuideSeen(true) }
     }
 
     // ---------- 播放器 ----------

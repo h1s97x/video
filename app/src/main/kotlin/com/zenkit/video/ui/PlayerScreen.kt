@@ -52,6 +52,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
@@ -150,6 +151,8 @@ fun PlayerScreen(
     modifier: Modifier = Modifier,
     inPip: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
+    showGestureGuide: Boolean = false,
+    onDismissGestureGuide: () -> Unit = {},
 ) {
     val palette = LocalVideoPalette.current
     val context = LocalContext.current
@@ -191,10 +194,10 @@ fun PlayerScreen(
         }
     }
 
-    // 播放中 3.5 秒无操作自动隐藏控制层；暂停 / 拖动 / 长按倍速 / 弹窗 / 播完时保持显示
-    LaunchedEffect(controlsVisible, route.isPlaying, route.phase, dragMode, sheet, longPressActive) {
+    // 播放中 3.5 秒无操作自动隐藏控制层；暂停 / 拖动 / 长按倍速 / 弹窗 / 引导层 / 播完时保持显示
+    LaunchedEffect(controlsVisible, route.isPlaying, route.phase, dragMode, sheet, longPressActive, showGestureGuide) {
         if (controlsVisible && route.isPlaying && route.phase == PlaybackPhase.READY &&
-            dragMode == GestureMode.NONE && sheet == null && !longPressActive
+            dragMode == GestureMode.NONE && sheet == null && !longPressActive && !showGestureGuide
         ) {
             delay(3500L)
             controlsVisible = false
@@ -211,6 +214,9 @@ fun PlayerScreen(
 
     // 底部面板打开时，系统返回键先关闭面板而不是直接退出播放器
     BackHandler(enabled = sheet != null) { sheet = null }
+
+    // 首次进入播放器的手势引导层打开时，系统返回键先关闭引导层
+    BackHandler(enabled = showGestureGuide && !inPip) { onDismissGestureGuide() }
 
     // 进入画中画：收起控制层 / 面板 / 手势状态；退出小窗回到全屏时恢复控制层
     LaunchedEffect(inPip) {
@@ -888,6 +894,119 @@ fun PlayerScreen(
                         onRequestAllFilesAccess = requestAllFilesAccess,
                     )
                 }
+            }
+        }
+
+        // 12. 首次进入播放器的手势引导层（盖在最上层，画中画与错误时隐藏）
+        AnimatedVisibility(
+            visible = showGestureGuide && error == null && !inPip,
+            enter = fadeIn(tween(VideoMotion.FAST_MS)),
+            exit = fadeOut(tween(VideoMotion.FAST_MS)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            GestureGuide(
+                onDismiss = {
+                    haptics.tick()
+                    onDismissGestureGuide()
+                },
+            )
+        }
+    }
+}
+
+// ---------- 手势引导 ----------
+
+/** 首次进入播放器时的手势说明卡片：点「知道了」、点遮罩或按返回键关闭，之后不再显示。 */
+@Composable
+private fun GestureGuide(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalVideoPalette.current
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+    val buttonInteraction = remember { MutableInteractionSource() }
+    val tips = listOf(
+        "单击" to "显示或隐藏控制层",
+        "双击左 / 右侧" to "快退 / 快进 10 秒",
+        "双击中间" to "播放 / 暂停",
+        "长按屏幕" to "临时 2 倍速，松开恢复",
+        "横滑" to "调整播放进度",
+        "竖滑" to "左半屏亮度，右半屏音量",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0x99000000))
+            .clickable(
+                interactionSource = scrimInteraction,
+                indication = null,
+                onClick = onDismiss,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .verticalScroll(rememberScrollState())
+                .clip(VideoShapes.Sheet)
+                .background(palette.surfaceHigh)
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+        ) {
+            Text(
+                text = "手势与操作",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.text,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "这些操作可随时在播放器中使用",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.muted,
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                tips.forEach { (title, desc) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.text,
+                            modifier = Modifier.width(104.dp),
+                        )
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.muted,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .clip(VideoShapes.Pill)
+                    .background(palette.accent)
+                    .clickable(
+                        interactionSource = buttonInteraction,
+                        indication = ripple(color = Color.White.copy(alpha = 0.2f)),
+                        role = Role.Button,
+                        onClick = onDismiss,
+                    )
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "知道了",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
             }
         }
     }

@@ -8,7 +8,7 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.VideoScaleMode
 
-/** 播放历史、倍速、画面缩放与视频库排序的 SharedPreferences 持久化。 */
+/** 播放历史、倍速、画面缩放、视频库排序与手势引导标记的 SharedPreferences 持久化。 */
 class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -41,11 +41,18 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         prefs.edit().putInt(KEY_SORT, sort.ordinal).apply()
     }
 
+    override fun loadGestureGuideSeen(): Boolean = prefs.getBoolean(KEY_GESTURE_GUIDE_SEEN, false)
+
+    override fun saveGestureGuideSeen(seen: Boolean) {
+        prefs.edit().putBoolean(KEY_GESTURE_GUIDE_SEEN, seen).apply()
+    }
+
     companion object {
         const val PREFS_NAME = "video_prefs"
         const val KEY_HISTORY = "history"
         const val KEY_PLAYBACK_SPEED = "playback_speed"
         const val KEY_SCALE_MODE = "scale_mode"
         const val KEY_SORT = "sort"
+        const val KEY_GESTURE_GUIDE_SEEN = "gesture_guide_seen"
     }
 }

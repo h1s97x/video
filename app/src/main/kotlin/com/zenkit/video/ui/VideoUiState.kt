@@ -75,6 +75,8 @@ data class VideoUiState(
     val folderOpen: FolderRoute? = null,
     val folderVideos: List<VideoItem> = emptyList(),
     val sort: VideoSort = VideoSort.DEFAULT,
+    /** 首次进入播放器时显示手势引导层，点按「知道了」或返回键后不再显示。 */
+    val showGestureGuide: Boolean = false,
     val player: PlayerRoute? = null,
     val error: String? = null,
 ) {

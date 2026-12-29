@@ -209,6 +209,8 @@ private fun VideoContent(
                     onClose = viewModel::closePlayer,
                     inPip = inPip,
                     onEnterPip = onEnterPip,
+                    showGestureGuide = state.showGestureGuide,
+                    onDismissGestureGuide = viewModel::dismissGestureGuide,
                 )
             }
         }

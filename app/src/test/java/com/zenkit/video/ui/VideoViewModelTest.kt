@@ -55,10 +55,12 @@ class VideoViewModelTest {
         var speed: Float = PlaybackSpeed.DEFAULT
         var scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT
         var sort: VideoSort = VideoSort.DEFAULT
+        var gestureGuideSeen: Boolean = false
         var saveHistoryCount: Int = 0
         var saveSpeedCount: Int = 0
         var saveScaleModeCount: Int = 0
         var saveSortCount: Int = 0
+        var saveGestureGuideSeenCount: Int = 0
 
         override fun loadHistory(): List<HistoryEntry> = history
         override fun saveHistory(entries: List<HistoryEntry>) {
@@ -82,6 +84,12 @@ class VideoViewModelTest {
         override fun saveSort(sort: VideoSort) {
             this.sort = sort
             saveSortCount++
+        }
+
+        override fun loadGestureGuideSeen(): Boolean = gestureGuideSeen
+        override fun saveGestureGuideSeen(seen: Boolean) {
+            gestureGuideSeen = seen
+            saveGestureGuideSeenCount++
         }
     }
 
@@ -250,6 +258,7 @@ class VideoViewModelTest {
         speed: Float = PlaybackSpeed.DEFAULT,
         scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
         sort: VideoSort = VideoSort.DEFAULT,
+        gestureGuideSeen: Boolean = false,
         clock: () -> Long = { 1_700_000_500_000L },
     ): Env {
         val repo = FakeRepository().apply { this.videos = videos }
@@ -258,6 +267,7 @@ class VideoViewModelTest {
             this.speed = speed
             this.scaleMode = scaleMode
             this.sort = sort
+            this.gestureGuideSeen = gestureGuideSeen
         }
         val player = FakePlayer()
         val vm = VideoViewModel(
@@ -1339,5 +1349,32 @@ class VideoViewModelTest {
 
         env.vm.stopBoostSpeed()
         assertTrue(env.player.calls.isEmpty())
+    }
+
+    // ---------- 首次手势引导 ----------
+
+    @Test
+    fun gestureGuideShownOnceAndPersistedWhenDismissed() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        assertTrue(env.vm.state.value.showGestureGuide)
+
+        env.vm.dismissGestureGuide()
+        assertFalse(env.vm.state.value.showGestureGuide)
+        assertTrue(env.prefs.gestureGuideSeen)
+        assertEquals(1, env.prefs.saveGestureGuideSeenCount)
+
+        // 已关闭后再次调用不重复写入偏好
+        env.vm.dismissGestureGuide()
+        assertEquals(1, env.prefs.saveGestureGuideSeenCount)
+    }
+
+    @Test
+    fun gestureGuideNotShownAfterSeen() {
+        val env = newEnv(videos = listOf(sampleVideo(1)), gestureGuideSeen = true)
+        assertFalse(env.vm.state.value.showGestureGuide)
+        env.vm.dismissGestureGuide()
+        assertFalse(env.vm.state.value.showGestureGuide)
+        assertEquals(0, env.prefs.saveGestureGuideSeenCount)
+        assertTrue(env.prefs.gestureGuideSeen)
     }
 }
