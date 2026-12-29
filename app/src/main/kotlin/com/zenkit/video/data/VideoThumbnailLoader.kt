@@ -3,6 +3,7 @@ package com.zenkit.video.data
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -11,16 +12,18 @@ import android.util.Size
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 /**
  * 应用内视频缩略图加载器（不引入第三方图片库）：
  * - API 29+ 用 ContentResolver.loadThumbnail 取视频帧；旧版用 MediaStore.Video.Thumbnails
- * - LruCache 按 byteCount 计费，容量取堆上限的 1/8
+ * - 两级缓存：内存 LruCache（按 byteCount 计费，容量取堆上限的 1/8）+ 可选磁盘 LRU 缓存（JPEG，跨启动复用）
  */
 class VideoThumbnailLoader(
     context: Context,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val diskCache: ThumbnailDiskCache? = null,
 ) {
     private val resolver: ContentResolver = context.applicationContext.contentResolver
 
@@ -45,9 +48,34 @@ class VideoThumbnailLoader(
         cache.get(id)?.let { return it }
         return withContext(io) {
             cache.get(id)?.let { return@withContext it }
+            val fromDisk = readDisk(id)
+            if (fromDisk != null) {
+                cache.put(id, fromDisk)
+                return@withContext fromDisk
+            }
             val bitmap = runCatching { decode(id, widthPx, heightPx) }.getOrNull()
-            if (bitmap != null && !bitmap.isRecycled) cache.put(id, bitmap)
+            if (bitmap != null && !bitmap.isRecycled) {
+                cache.put(id, bitmap)
+                writeDisk(id, bitmap)
+            }
             bitmap
+        }
+    }
+
+    private fun readDisk(id: Long): Bitmap? {
+        val bytes = diskCache?.read(id) ?: return null
+        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+            .getOrNull()
+            ?.takeUnless { it.isRecycled }
+    }
+
+    private fun writeDisk(id: Long, bitmap: Bitmap) {
+        val disk = diskCache ?: return
+        runCatching {
+            val out = ByteArrayOutputStream()
+            if (bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) {
+                disk.write(id, out.toByteArray())
+            }
         }
     }
 
@@ -68,10 +96,12 @@ class VideoThumbnailLoader(
 
     fun clear() {
         cache.evictAll()
+        diskCache?.clear()
     }
 
     companion object {
         const val THUMB_WIDTH_PX = 320
         const val THUMB_HEIGHT_PX = 180
+        const val JPEG_QUALITY = 85
     }
 }
