@@ -347,6 +347,26 @@ object VideoIcons {
         }
     }
 
+    /** 挂锁：锁定触控（防误触）。 */
+    val Lock: ImageVector by lazy {
+        strokeIcon("Lock") {
+            // 锁体
+            moveTo(6f, 11f)
+            lineTo(18f, 11f)
+            lineTo(18f, 20f)
+            lineTo(6f, 20f)
+            close()
+            // 锁梁
+            moveTo(8.5f, 11f)
+            lineTo(8.5f, 8f)
+            arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 15.5f, 8f)
+            lineTo(15.5f, 11f)
+            // 钥匙孔
+            moveTo(12f, 14.5f)
+            lineTo(12f, 16.5f)
+        }
+    }
+
     /** 太阳：亮度。 */
     val Sun: ImageVector by lazy {
         strokeIcon("Sun") {

@@ -173,6 +173,9 @@ fun PlayerScreen(
     var dragMode by remember { mutableStateOf(GestureMode.NONE) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var longPressActive by remember { mutableStateOf(false) }
+    // 触控锁定（防误触）：锁定后忽略单击以外的手势，点屏幕顶部「解锁」或按返回键恢复
+    var touchLocked by remember { mutableStateOf(false) }
+    var showUnlock by remember { mutableStateOf(false) }
 
     // 手势拖动过程中的临时值
     var startX by remember { mutableFloatStateOf(0f) }
@@ -186,6 +189,8 @@ fun PlayerScreen(
     // 每 250ms 读取一次播放位置：刷新进度、字幕并交给 ViewModel 节流写历史
     LaunchedEffect(videoId) {
         positionMs = 0L
+        touchLocked = false
+        showUnlock = false
         while (true) {
             val pos = viewModel.currentPositionMs()
             if (dragMode != GestureMode.SEEK && dragFraction == null) positionMs = pos
@@ -194,10 +199,10 @@ fun PlayerScreen(
         }
     }
 
-    // 播放中 3.5 秒无操作自动隐藏控制层；暂停 / 拖动 / 长按倍速 / 弹窗 / 引导层 / 播完时保持显示
-    LaunchedEffect(controlsVisible, route.isPlaying, route.phase, dragMode, sheet, longPressActive, showGestureGuide) {
+    // 播放中 3.5 秒无操作自动隐藏控制层；暂停 / 拖动 / 长按倍速 / 弹窗 / 引导层 / 触控锁定 / 播完时保持隐藏或显示
+    LaunchedEffect(controlsVisible, route.isPlaying, route.phase, dragMode, sheet, longPressActive, showGestureGuide, touchLocked) {
         if (controlsVisible && route.isPlaying && route.phase == PlaybackPhase.READY &&
-            dragMode == GestureMode.NONE && sheet == null && !longPressActive && !showGestureGuide
+            dragMode == GestureMode.NONE && sheet == null && !longPressActive && !showGestureGuide && !touchLocked
         ) {
             delay(3500L)
             controlsVisible = false
@@ -218,6 +223,13 @@ fun PlayerScreen(
     // 首次进入播放器的手势引导层打开时，系统返回键先关闭引导层
     BackHandler(enabled = showGestureGuide && !inPip) { onDismissGestureGuide() }
 
+    // 触控锁定时，系统返回键先解锁而不是退出播放器
+    BackHandler(enabled = touchLocked && !inPip) {
+        touchLocked = false
+        showUnlock = false
+        controlsVisible = true
+    }
+
     // 进入画中画：收起控制层 / 面板 / 手势状态；退出小窗回到全屏时恢复控制层
     LaunchedEffect(inPip) {
         if (inPip) {
@@ -226,6 +238,8 @@ fun PlayerScreen(
             dragMode = GestureMode.NONE
             dragFraction = null
             longPressActive = false
+            touchLocked = false
+            showUnlock = false
             controlsVisible = false
         } else {
             controlsVisible = true
@@ -307,6 +321,25 @@ fun PlayerScreen(
         hud = PlayerHud(null, if (isLandscape) "已切换为竖屏" else "已切换为横屏", null)
     }
 
+    val unlockTouch: () -> Unit = {
+        haptics.tick()
+        touchLocked = false
+        showUnlock = false
+        controlsVisible = true
+    }
+    val lockTouch: () -> Unit = {
+        haptics.tick()
+        if (longPressActive) {
+            longPressActive = false
+            viewModel.stopBoostSpeed()
+        }
+        sheet = null
+        hud = null
+        showUnlock = false
+        touchLocked = true
+        controlsVisible = false
+    }
+
     // 当前字幕条目（按时间偏移换算）
     val subtitle = route.subtitle
     val track = remember(subtitle.cues) { SubtitleTrack(subtitle.cues) }
@@ -321,7 +354,11 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(videoId) {
+                    .pointerInput(videoId, touchLocked) {
+                    if (touchLocked) {
+                        // 触控锁定：只响应单击，用于显示 / 隐藏解锁提示
+                        detectTapGestures(onTap = { showUnlock = !showUnlock })
+                    } else {
                     detectTapGestures(
                         onTap = {
                             controlsVisible = if (currentRoute.isPlaying) !controlsVisible else true
@@ -371,8 +408,10 @@ fun PlayerScreen(
                             }
                         },
                     )
+                    }
                 }
-                .pointerInput(videoId) {
+                .pointerInput(videoId, touchLocked) {
+                    if (!touchLocked) {
                     detectDragGestures(
                         onDragStart = { offset ->
                             dragMode = GestureMode.NONE
@@ -456,8 +495,55 @@ fun PlayerScreen(
                         },
                         onDragCancel = { dragMode = GestureMode.NONE },
                     )
+                    }
                 },
             )
+        }
+
+        // 触控锁定后的解锁提示：点「解锁」或按返回键恢复控制层与手势
+        AnimatedVisibility(
+            visible = touchLocked && showUnlock && !inPip,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(top = 96.dp)
+                    .clip(VideoShapes.Pill)
+                    .background(Color(0xCC000000))
+                    .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = VideoIcons.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = Color.White,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "触控已锁定",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                )
+                Spacer(Modifier.width(8.dp))
+                val unlockInteraction = remember { MutableInteractionSource() }
+                Text(
+                    text = "解锁",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clip(VideoShapes.Pill)
+                        .clickable(
+                            interactionSource = unlockInteraction,
+                            indication = ripple(color = palette.accent.copy(alpha = 0.2f)),
+                            role = Role.Button,
+                            onClick = unlockTouch,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
         }
 
         // 3. 错误覆盖层（阻断下层手势；小窗中不显示；退出时保留最后文案淡出）
@@ -528,7 +614,7 @@ fun PlayerScreen(
 
         // 6. 顶部栏：返回 / 标题与序号 / 横竖屏（从上滑入淡入，收起时上滑淡出）
         AnimatedVisibility(
-            visible = controlsVisible && error == null && !inPip,
+            visible = controlsVisible && error == null && !inPip && !touchLocked,
             enter = fadeIn(tween(VideoMotion.FAST_MS)) +
                 slideInVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.StandardEasing)) { -it / 5 },
             exit = fadeOut(tween(VideoMotion.FAST_MS)) +
@@ -581,11 +667,18 @@ fun PlayerScreen(
                     contentDescription = "横竖屏切换",
                     onClick = toggleOrientation,
                 )
+                Spacer(Modifier.width(8.dp))
+                RoundGlassButton(
+                    icon = VideoIcons.Lock,
+                    contentDescription = "锁定触控",
+                    onClick = lockTouch,
+                )
             }
         }
 
         // 7. 中间播放控制：上一首 / 播放暂停（播完为重播）/ 下一首（淡入微放大，收起时缩小淡出）
-        val showTransport = error == null && !buffering && !inPip && (controlsVisible || route.phase == PlaybackPhase.ENDED)
+        val showTransport = error == null && !buffering && !inPip && !touchLocked &&
+            (controlsVisible || route.phase == PlaybackPhase.ENDED)
         AnimatedVisibility(
             visible = showTransport,
             enter = fadeIn(tween(VideoMotion.FAST_MS)) +
@@ -644,7 +737,7 @@ fun PlayerScreen(
 
         // 8. 底部控制：进度条 + 倍速 / 循环 / 字幕 / 队列（从下滑入淡入，收起时下滑淡出）
         AnimatedVisibility(
-            visible = controlsVisible && error == null && !inPip,
+            visible = controlsVisible && error == null && !inPip && !touchLocked,
             enter = fadeIn(tween(VideoMotion.FAST_MS)) +
                 slideInVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.StandardEasing)) { it / 6 },
             exit = fadeOut(tween(VideoMotion.FAST_MS)) +
@@ -757,7 +850,7 @@ fun PlayerScreen(
             if (route.resumeFromMs > 0L) lastResumeMs = route.resumeFromMs
         }
         AnimatedVisibility(
-            visible = route.resumeFromMs > 0L && error == null && !inPip,
+            visible = route.resumeFromMs > 0L && error == null && !inPip && !touchLocked,
             enter = fadeIn(tween(200)) +
                 slideInVertically(tween(VideoMotion.MEDIUM_MS, easing = VideoMotion.EmphasizedEasing)) { -it / 2 },
             exit = fadeOut(tween(VideoMotion.FAST_MS)) +
