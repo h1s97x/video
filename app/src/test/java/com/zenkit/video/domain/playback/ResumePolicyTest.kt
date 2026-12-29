@@ -82,7 +82,7 @@ class ResumePolicyTest {
     @Test
     fun percentRoundsToNearestInteger() {
         assertEquals(67, ResumePolicy.percent(2L, 3L))
-        assertEquals(63, ResumePolicy.percent(5L,8L))
+        assertEquals(63, ResumePolicy.percent(5L, 8L))
         assertEquals(17, ResumePolicy.percent(1L, 6L))
         assertEquals(50, ResumePolicy.percent(1L, 2L))
         assertEquals(1, ResumePolicy.percent(1L, 200L))

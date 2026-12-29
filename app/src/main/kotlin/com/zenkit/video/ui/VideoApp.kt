@@ -46,10 +46,10 @@ import com.zenkit.video.data.VideoThumbnailLoader
 import com.zenkit.video.domain.PermissionPolicy
 import com.zenkit.video.playback.VideoSurfaceHost
 import com.zenkit.video.ui.components.LocalThumbnailLoader
+import com.zenkit.video.ui.theme.LocalVideoPalette
 import com.zenkit.video.ui.theme.VideoMotion
 import com.zenkit.video.ui.theme.VideoShapes
 import com.zenkit.video.ui.theme.VideoTheme
-import com.zenkit.video.ui.theme.LocalVideoPalette
 
 /**
  * 应用根界面：主题 + 缩略图加载器注入 + 权限闸门 + 视频库 + 全屏播放器浮层 + 提示条。

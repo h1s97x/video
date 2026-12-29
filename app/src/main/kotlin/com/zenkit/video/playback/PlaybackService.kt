@@ -40,6 +40,7 @@ class PlaybackService : Service() {
     private lateinit var notificationManager: NotificationManager
     private var session: MediaSession? = null
     private var inForeground = false
+
     /** 生命周期与前台服务一致：结束时取消在途的封面加载。 */
     private val coverScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var coverVideoId: Long = -1L
