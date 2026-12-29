@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -18,6 +19,13 @@ import com.zenkit.video.MainActivity
 import com.zenkit.video.R
 import com.zenkit.video.VideoApplication
 import com.zenkit.video.domain.VideoFormatter
+import com.zenkit.video.domain.VideoItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * 后台播放前台服务：持有媒体会话（MediaSession）与 MediaStyle 通知，提供播放 / 暂停、上一首、下一首、关闭控制。
@@ -32,6 +40,11 @@ class PlaybackService : Service() {
     private lateinit var notificationManager: NotificationManager
     private var session: MediaSession? = null
     private var inForeground = false
+    /** 生命周期与前台服务一致：结束时取消在途的封面加载。 */
+    private val coverScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var coverVideoId: Long = -1L
+    private var coverBitmap: Bitmap? = null
+    private var coverJob: Job? = null
 
     private val snapshotListener: (PlayerSnapshot) -> Unit = { snapshot ->
         onSnapshot(snapshot)
@@ -70,6 +83,11 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         player.removeListener(snapshotListener)
+        coverJob?.cancel()
+        coverJob = null
+        coverScope.cancel()
+        coverBitmap = null
+        coverVideoId = -1L
         session?.let {
             it.isActive = false
             it.release()
@@ -94,10 +112,12 @@ class PlaybackService : Service() {
             stopSelf()
             return
         }
+        ensureCover(video)
         currentSession.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, video.displayTitle)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, snapshot.durationMs)
+                .apply { currentCover(video.id)?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
                 .build(),
         )
         currentSession.setPlaybackState(buildPlaybackState(snapshot))
@@ -107,6 +127,28 @@ class PlaybackService : Service() {
         } else {
             startForegroundCompat(notification)
             inForeground = true
+        }
+    }
+
+    /** 仅在封面属于当前视频时返回，避免切换视频后错用上一张封面。 */
+    private fun currentCover(videoId: Long): Bitmap? =
+        coverBitmap?.takeIf { coverVideoId == videoId && !it.isRecycled }
+
+    /** 切换视频时先取内存缓存，未命中则异步解码缩略图，完成后刷新媒体会话与通知。 */
+    private fun ensureCover(video: VideoItem) {
+        if (coverVideoId == video.id) return
+        coverJob?.cancel()
+        coverJob = null
+        coverVideoId = video.id
+        coverBitmap = runCatching { container.thumbnailLoader.cached(video.id) }.getOrNull()
+        if (coverBitmap != null) return
+        coverJob = coverScope.launch {
+            val bitmap = runCatching {
+                container.thumbnailLoader.load(video.id, COVER_SIZE_PX, COVER_SIZE_PX)
+            }.getOrNull() ?: return@launch
+            if (coverVideoId != video.id) return@launch
+            coverBitmap = bitmap
+            onSnapshot(player.snapshot)
         }
     }
 
@@ -172,6 +214,7 @@ class PlaybackService : Service() {
             .setDeleteIntent(servicePendingIntent(ACTION_CLOSE, REQUEST_CLOSE))
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
+            .apply { currentCover(video.id)?.let { setLargeIcon(it) } }
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(snapshot.isPlaying)
             .addAction(serviceAction(R.drawable.ic_stat_previous, R.string.action_previous, ACTION_PREVIOUS, REQUEST_PREVIOUS))
@@ -262,6 +305,9 @@ class PlaybackService : Service() {
         const val ACTION_PREVIOUS = "com.zenkit.video.action.PREVIOUS"
         const val ACTION_NEXT = "com.zenkit.video.action.NEXT"
         const val ACTION_CLOSE = "com.zenkit.video.action.CLOSE"
+
+        /** 通知大图标 / 媒体封面的缩略图边长（px）。 */
+        private const val COVER_SIZE_PX = 512
 
         private const val REQUEST_OPEN = 1
         private const val REQUEST_PREVIOUS = 2
