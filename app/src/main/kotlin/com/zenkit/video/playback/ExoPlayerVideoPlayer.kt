@@ -59,9 +59,9 @@ class ExoPlayerVideoPlayer(
 
     override fun setVideoScalingMode(mode: VideoScaleMode) {
         videoScalingMode = when (mode) {
-            VideoScaleMode.FIT -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-            VideoScaleMode.CROP -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROP
-            VideoScaleMode.STRETCH -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_STRETCH
+            // 「铺满」在界面层用拉伸缩放实现，内核保持等比适配，避免再叠加二次缩放
+            VideoScaleMode.FIT, VideoScaleMode.STRETCH -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            VideoScaleMode.CROP -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
         }
         player?.setVideoScalingMode(videoScalingMode)
     }

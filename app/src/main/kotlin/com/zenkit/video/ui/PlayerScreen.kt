@@ -897,8 +897,9 @@ fun PlayerScreen(
 
 /**
  * 黑底全屏，按视频宽高比居中放置 SurfaceView，并把画面句柄交给播放内核。
- * 「原始」用视频宽高比的适配尺寸（ExoPlayer FIT）；「裁剪」「铺满」用全屏尺寸，
- * 由 ExoPlayer 的 CROP / STRETCH 缩放模式分别做居中裁剪与拉伸铺满。
+ * - 原始：按视频宽高比适配的尺寸（ExoPlayer FIT）
+ * - 裁剪：全屏尺寸 + ExoPlayer 居中裁剪缩放
+ * - 铺满：适配尺寸 + 非等比拉满全屏（SurfaceView 自身缩放）
  */
 @Composable
 private fun VideoSurfaceStage(
@@ -909,22 +910,32 @@ private fun VideoSurfaceStage(
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val safeAspect = if (aspect.isFinite() && aspect > 0.1f) aspect else VideoItem.DEFAULT_ASPECT
-        val width: Dp
-        val height: Dp
-        if (scaleMode != VideoScaleMode.FIT) {
-            width = maxWidth
-            height = maxHeight
-        } else if (maxWidth / maxHeight > safeAspect) {
-            height = maxHeight
-            width = maxHeight * safeAspect
+        val fitWidth: Dp
+        val fitHeight: Dp
+        if (maxWidth / maxHeight > safeAspect) {
+            fitHeight = maxHeight
+            fitWidth = maxHeight * safeAspect
         } else {
-            width = maxWidth
-            height = maxWidth / safeAspect
+            fitWidth = maxWidth
+            fitHeight = maxWidth / safeAspect
+        }
+        val width = if (scaleMode == VideoScaleMode.CROP) maxWidth else fitWidth
+        val height = if (scaleMode == VideoScaleMode.CROP) maxHeight else fitHeight
+        var stretchX = 1f
+        var stretchY = 1f
+        if (scaleMode == VideoScaleMode.STRETCH) {
+            if (fitWidth.value > 0f) stretchX = maxWidth / fitWidth
+            if (fitHeight.value > 0f) stretchY = maxHeight / fitHeight
         }
         AndroidView(
             factory = { ctx -> SurfaceView(ctx).also { host.setSurfaceView(it) } },
             onRelease = { host.setSurfaceView(null) },
-            modifier = Modifier.size(width, height),
+            modifier = Modifier
+                .size(width, height)
+                .graphicsLayer {
+                    scaleX = stretchX
+                    scaleY = stretchY
+                },
         )
     }
 }
