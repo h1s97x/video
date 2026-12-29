@@ -30,6 +30,19 @@ class VideoFormatterTest {
     }
 
     @Test
+    fun formatSizeCarriesOverWhenRoundingReachesNextUnit() {
+        // 1048575 B = 1023.999 KB，四舍五入后应进位成「1 MB」而不是「1024 KB」
+        assertEquals("1 MB", VideoFormatter.formatSize(1_048_575L))
+        assertEquals("1 MB", VideoFormatter.formatSize(1024L * 1024 - 1))
+        // 1 GB - 1 B 同理进位到 GB
+        assertEquals("1 GB", VideoFormatter.formatSize(1024L * 1024 * 1024 - 1))
+        // 上一单位内未到进位阈值时仍显示小数
+        assertEquals("1023.9 KB", VideoFormatter.formatSize(1_048_500L))
+        // 最大单位 TB 不再进位
+        assertEquals("1024 TB", VideoFormatter.formatSize(1024L * 1024 * 1024 * 1024 * 1024))
+    }
+
+    @Test
     fun formatResolutionMapsCommonTiers() {
         assertEquals("4K", VideoFormatter.formatResolution(3840, 2160))
         assertEquals("4K", VideoFormatter.formatResolution(2160, 3840))

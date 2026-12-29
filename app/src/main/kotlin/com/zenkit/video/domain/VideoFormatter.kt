@@ -31,14 +31,22 @@ object VideoFormatter {
             value /= 1024.0
             unit++
         }
-        val rounded = Math.round(value * 10.0) / 10.0
-        val text = if (rounded == Math.floor(rounded)) {
-            rounded.toLong().toString()
+        val rounded = roundedSize(value)
+        val (text, shownUnit) = if (rounded >= 1024.0 && unit < sizeUnits.lastIndex) {
+            // 例如 1023.99 KB 四舍五入后进位为「1 MB」，避免出现「1024 KB」
+            roundedSize(rounded / 1024.0) to unit + 1
         } else {
-            rounded.toString()
+            rounded to unit
         }
-        return "$text ${sizeUnits[unit]}"
+        val label = if (text == Math.floor(text)) {
+            text.toLong().toString()
+        } else {
+            text.toString()
+        }
+        return "$label ${sizeUnits[shownUnit]}"
     }
+
+    private fun roundedSize(value: Double): Double = Math.round(value * 10.0) / 10.0
 
     /** 由像素宽高估算清晰度档位：4K / 2K / 1080P / 720P / 480P / 标清；未知返回空串。 */
     fun formatResolution(width: Int, height: Int): String {
