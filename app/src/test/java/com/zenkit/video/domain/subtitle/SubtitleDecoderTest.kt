@@ -32,6 +32,29 @@ class SubtitleDecoderTest {
     }
 
     @Test
+    fun decodesUtf16WithoutBomByZeroBytePattern() {
+        // 无 BOM 的 UTF-16：时间轴 / 换行等 ASCII 字符会产生规律分布的 0x00 字节
+        val le = sample.toByteArray(Charsets.UTF_16LE)
+        val be = sample.toByteArray(Charsets.UTF_16BE)
+        assertEquals(sample, SubtitleDecoder.decode(le))
+        assertEquals(sample, SubtitleDecoder.decode(be))
+        // 纯中文（无 ASCII 0 字节）的短文本不触发 UTF-16 误判
+        val chineseOnly = "中文字幕"
+        assertEquals(chineseOnly, SubtitleDecoder.decode(chineseOnly.toByteArray(Charsets.UTF_8)))
+        assertEquals(chineseOnly, SubtitleDecoder.decode(chineseOnly.toByteArray(Charset.forName("GBK"))))
+    }
+
+    @Test
+    fun oddLengthIsNotDecodedAsUtf16() {
+        // 奇数长度不可能是有意义的 UTF-16；普通奇数长度 UTF-8 照常解码
+        assertEquals("abc", SubtitleDecoder.decode("abc".toByteArray()))
+        val truncated = sample.toByteArray(Charsets.UTF_16LE).let { it.copyOf(it.size - 1) }
+        assertTrue(SubtitleDecoder.decode(truncated) != sample)
+        // 普通 ASCII 文本没有 NUL，按 UTF-8 原样返回
+        assertEquals("hello subtitle", SubtitleDecoder.decode("hello subtitle".toByteArray()))
+    }
+
+    @Test
     fun fallsBackToGbkWhenNotValidUtf8() {
         val gbk = Charset.forName("GBK")
         val bytes = sample.toByteArray(gbk)
