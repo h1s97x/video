@@ -139,4 +139,37 @@ class SrtParserTest {
         assertEquals(1, cues.size)
         assertEquals(listOf("正文"), cues[0].lines)
     }
+
+    @Test
+    fun parsesCuesSeparatedWithoutBlankLines() {
+        val srt = "1\n00:00:01,000 --> 00:00:02,000\n第一句\n2\n00:00:03,000 --> 00:00:04,000\n第二句\n00:00:05,000 --> 00:00:06,000\n第三句"
+        val cues = SrtParser.parse(srt)
+        assertEquals(listOf("第一句", "第二句", "第三句"), cues.map { it.text })
+        assertEquals(1_000L, cues[0].startMs)
+        assertEquals(2_000L, cues[0].endMs)
+        assertEquals(3_000L, cues[1].startMs)
+        assertEquals(4_000L, cues[1].endMs)
+        assertEquals(5_000L, cues[2].startMs)
+        assertEquals(6_000L, cues[2].endMs)
+    }
+
+    @Test
+    fun numericTextWithoutFollowingTimestampStaysText() {
+        val srt = "1\n00:00:01,000 --> 00:00:02,000\n123\n456"
+        val cue = SrtParser.parse(srt).single()
+        assertEquals(listOf("123", "456"), cue.lines)
+    }
+
+    @Test
+    fun rejectsUnparsableOrOverflowingHours() {
+        assertNull(SrtParser.parseTimestamp("99999999999999999999:00:00,000"))
+        assertNull(SrtParser.parseTimestamp("9223372036854775807:00:00,000"))
+        assertNull(SrtParser.parseTimestamp("${Long.MAX_VALUE / 3_600_000L + 1}:00:00,000"))
+        assertEquals(99 * 3_600_000L + 59 * 60_000L + 59_000L + 999L, SrtParser.parseTimestamp("99:59:59,999"))
+
+        val srt = "1\n99999999999999999999:00:00,000 --> 99999999999999999999:00:01,000\n坏时间\n\n2\n00:00:01,000 --> 00:00:02,000\n有效"
+        val cues = SrtParser.parse(srt)
+        assertEquals(1, cues.size)
+        assertEquals("有效", cues[0].text)
+    }
 }

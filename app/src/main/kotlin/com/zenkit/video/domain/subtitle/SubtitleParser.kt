@@ -66,16 +66,18 @@ object SubtitleParser {
 /** SRT / VTT / ASS 共用的时间解析：`HH:MM:SS,mmm`、`HH:MM:SS.mmm`、`H:MM:SS.cc`、`MM:SS.mmm`。 */
 internal object SubtitleTime {
     private val TIME_PATTERN = Regex("""(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.:](\d{1,3})""")
+    private const val MAX_HOURS = (Long.MAX_VALUE - 3_599_999L) / 3_600_000L
 
     fun parse(text: String): Long? {
         val match = TIME_PATTERN.find(text.trim()) ?: return null
-        val hours = match.groupValues[1].toLongOrNull() ?: 0L
+        val hours = match.groupValues[1].let { if (it.isEmpty()) 0L else it.toLongOrNull() ?: return null }
         val minutes = match.groupValues[2].toLongOrNull() ?: return null
         val seconds = match.groupValues[3].toLongOrNull() ?: return null
         val fraction = match.groupValues[4]
         // 1 位 = 十分之一秒，2 位 = 百分之一秒（ASS 的厘秒），3 位 = 毫秒；统一右补零到毫秒
         val millis = fraction.padEnd(3, '0').toLongOrNull() ?: return null
         if (minutes >= 60 || seconds >= 60) return null
+        if (hours > MAX_HOURS) return null
         return ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis
     }
 
