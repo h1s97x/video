@@ -517,6 +517,26 @@ class VideoViewModel(
         recordHistory(video, duration, duration)
     }
 
+    /** 清空全部播放历史（最近播放页与卡片进度条同步清空，下次打开视频从头播放）。 */
+    fun clearHistory() {
+        if (_state.value.history.isEmpty()) return
+        applyHistory(emptyList())
+    }
+
+    /** 移除单个视频的播放历史记录；没有该记录时忽略。 */
+    fun removeHistory(videoId: Long) {
+        val current = _state.value.history
+        if (current.none { it.videoId == videoId }) return
+        applyHistory(PlaybackHistory.remove(current, videoId))
+    }
+
+    private fun applyHistory(history: List<HistoryEntry>) {
+        _state.update { s ->
+            s.copy(history = history, recent = recentOf(s.videos, history))
+        }
+        runCatching { preferences.saveHistory(history) }
+    }
+
     private fun recordHistory(video: VideoItem, positionMs: Long, durationMs: Long) {
         val entry = HistoryEntry(
             videoId = video.id,
@@ -526,10 +546,7 @@ class VideoViewModel(
             playedAtMs = clock(),
         )
         val newHistory = PlaybackHistory.record(_state.value.history, entry)
-        _state.update { s ->
-            s.copy(history = newHistory, recent = recentOf(s.videos, newHistory))
-        }
-        runCatching { preferences.saveHistory(newHistory) }
+        applyHistory(newHistory)
     }
 
     // ---------- 播放内核快照 ----------

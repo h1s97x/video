@@ -179,6 +179,8 @@ private fun VideoContent(
                             onOpenFolder = viewModel::openFolder,
                             onCloseFolder = viewModel::closeFolder,
                             onSelectSort = viewModel::setSort,
+                            onClearHistory = viewModel::clearHistory,
+                            onRemoveHistory = viewModel::removeHistory,
                             onPlay = viewModel::openPlayer,
                         )
                     }

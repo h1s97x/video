@@ -1473,4 +1473,83 @@ class VideoViewModelTest {
         restarted.vm.openPlayer(restarted.vm.state.value.libraryQueue, 1L)
         assertEquals(SubtitleFontScale.SMALL, restarted.vm.state.value.player?.subtitleFontScale)
     }
+
+    // ---------- 最近播放管理 ----------
+
+    @Test
+    fun clearHistoryEmptiesHistoryAndRecentAndPersists() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2)),
+            history = listOf(historyEntry(1, 10_000L), historyEntry(2, 20_000L)),
+        )
+        env.vm.refresh()
+        assertEquals(2, env.vm.state.value.history.size)
+        assertEquals(2, env.vm.state.value.recent.size)
+        val before = env.prefs.saveHistoryCount
+
+        env.vm.clearHistory()
+        assertTrue(env.vm.state.value.history.isEmpty())
+        assertTrue(env.vm.state.value.recent.isEmpty())
+        assertTrue(env.prefs.history.isEmpty())
+        assertEquals(before + 1, env.prefs.saveHistoryCount)
+
+        // 已经是空历史时不重复写入
+        env.vm.clearHistory()
+        assertEquals(before + 1, env.prefs.saveHistoryCount)
+    }
+
+    @Test
+    fun removeHistoryDropsSingleEntryAndIgnoresUnknownId() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2), sampleVideo(3)),
+            history = listOf(
+                historyEntry(1, 10_000L, playedAtMs = baseSec * 1000L),
+                historyEntry(2, 20_000L, playedAtMs = baseSec * 1000L + 1_000L),
+                historyEntry(3, 30_000L, playedAtMs = baseSec * 1000L + 2_000L),
+            ),
+        )
+        env.vm.refresh()
+        env.vm.removeHistory(2L)
+        // 历史按最近播放倒序保存：初始状态为 [3, 2, 1]，移除 2 后剩 [3, 1]
+        assertEquals(listOf(3L, 1L), env.vm.state.value.history.map { it.videoId })
+        assertEquals(listOf(3L, 1L), env.vm.state.value.recent.map { it.video.id })
+        assertEquals(listOf(3L, 1L), env.prefs.history.map { it.videoId })
+        val saved = env.prefs.saveHistoryCount
+
+        env.vm.removeHistory(99L)
+        assertEquals(listOf(3L, 1L), env.vm.state.value.history.map { it.videoId })
+        assertEquals(saved, env.prefs.saveHistoryCount)
+    }
+
+    @Test
+    fun clearedHistoryRestartsVideoFromBeginning() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1)),
+            history = listOf(historyEntry(1, 30_000L, durationMs = 60_000L)),
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(30_000L, env.vm.state.value.player?.resumeFromMs)
+        env.vm.closePlayer()
+
+        env.vm.clearHistory()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(0L, env.vm.state.value.player?.resumeFromMs)
+    }
+
+    @Test
+    fun removedHistoryEntryRestartsOnlyThatVideo() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2)),
+            history = listOf(historyEntry(1, 30_000L), historyEntry(2, 20_000L)),
+        )
+        env.vm.refresh()
+        env.vm.removeHistory(1L)
+
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(0L, env.vm.state.value.player?.resumeFromMs)
+        env.vm.closePlayer()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 2L)
+        assertEquals(20_000L, env.vm.state.value.player?.resumeFromMs)
+    }
 }

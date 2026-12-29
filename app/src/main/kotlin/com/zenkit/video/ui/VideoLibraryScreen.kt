@@ -100,6 +100,8 @@ fun VideoLibraryScreen(
     onOpenFolder: (VideoFolder) -> Unit,
     onCloseFolder: () -> Unit,
     onSelectSort: (VideoSort) -> Unit,
+    onClearHistory: () -> Unit,
+    onRemoveHistory: (Long) -> Unit,
     onPlay: (queue: List<VideoItem>, startVideoId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -249,6 +251,8 @@ fun VideoLibraryScreen(
                     VideoTab.RECENT -> RecentTabContent(
                         state = state,
                         listState = recentListState,
+                        onClearHistory = onClearHistory,
+                        onRemoveHistory = onRemoveHistory,
                         onPlay = { video -> onPlay(state.recent.map { it.video }, video.id) },
                     )
                 }
@@ -657,6 +661,8 @@ private fun FoldersTabContent(
 private fun RecentTabContent(
     state: VideoUiState,
     listState: LazyListState,
+    onClearHistory: () -> Unit,
+    onRemoveHistory: (Long) -> Unit,
     onPlay: (VideoItem) -> Unit,
 ) {
     if (state.recent.isEmpty()) {
@@ -667,20 +673,58 @@ private fun RecentTabContent(
         )
         return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        itemsIndexed(items = state.recent, key = { _, item -> item.video.id }) { index, item ->
-            RecentCard(
-                item = item,
-                onClick = { onPlay(item.video) },
-                modifier = Modifier
-                    .animateItem()
-                    .staggeredAppear(index = index, key = item.video.id),
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    val clearInteraction = remember { MutableInteractionSource() }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 14.dp, top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "共 ${state.recent.size} 条播放记录",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.muted,
+                modifier = Modifier.weight(1f),
             )
+            Text(
+                text = "清空历史",
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.danger,
+                modifier = Modifier
+                    .pressBounce(clearInteraction, pressedScale = 0.96f)
+                    .clip(VideoShapes.Pill)
+                    .clickable(
+                        interactionSource = clearInteraction,
+                        indication = ripple(color = palette.danger.copy(alpha = 0.15f)),
+                        role = Role.Button,
+                        onClick = {
+                            haptics.tick()
+                            onClearHistory()
+                        },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .semantics { contentDescription = "清空播放历史" },
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            state = listState,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(items = state.recent, key = { _, item -> item.video.id }) { index, item ->
+                RecentCard(
+                    item = item,
+                    onClick = { onPlay(item.video) },
+                    onRemove = { onRemoveHistory(item.video.id) },
+                    modifier = Modifier
+                        .animateItem()
+                        .staggeredAppear(index = index, key = item.video.id),
+                )
+            }
         }
     }
 }
@@ -927,16 +971,18 @@ private fun FolderCard(
     }
 }
 
-/** 最近播放卡片：缩略图底部进度条 + 标题 + 观看状态 + 进度与时间。 */
+/** 最近播放卡片：缩略图底部进度条 + 标题 + 观看状态 + 进度与时间，右侧可单独移除记录。 */
 @Composable
 private fun RecentCard(
     item: RecentItem,
     onClick: () -> Unit,
+    onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalVideoPalette.current
     val haptics = rememberHaptics()
     val interactionSource = remember { MutableInteractionSource() }
+    val removeInteraction = remember { MutableInteractionSource() }
     val video = item.video
     val entry = item.entry
     val status = when {
@@ -1016,5 +1062,30 @@ private fun RecentCard(
             modifier = Modifier.size(16.dp),
             tint = palette.accent,
         )
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .pressBounce(removeInteraction, pressedScale = 0.9f)
+                .clip(VideoShapes.Pill)
+                .clickable(
+                    interactionSource = removeInteraction,
+                    indication = ripple(color = palette.danger.copy(alpha = 0.15f)),
+                    role = Role.Button,
+                    onClick = {
+                        haptics.tick()
+                        onRemove()
+                    },
+                )
+                .semantics { contentDescription = "移除播放记录" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = VideoIcons.Close,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = palette.muted,
+            )
+        }
     }
 }
