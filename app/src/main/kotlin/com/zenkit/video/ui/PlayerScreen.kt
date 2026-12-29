@@ -111,6 +111,7 @@ import com.zenkit.video.domain.gesture.TapZone
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
 import com.zenkit.video.domain.subtitle.SubtitleTrack
 import com.zenkit.video.playback.PlaybackPhase
@@ -587,8 +588,8 @@ fun PlayerScreen(
                 Text(
                     text = cue.text,
                     color = Color.White,
-                    fontSize = if (inPip) 13.sp else 16.sp,
-                    lineHeight = if (inPip) 18.sp else 23.sp,
+                    fontSize = route.subtitleFontScale.scaled(if (inPip) 13f else 16f).sp,
+                    lineHeight = route.subtitleFontScale.scaled(if (inPip) 18f else 23f).sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     style = TextStyle(
@@ -978,6 +979,8 @@ fun PlayerScreen(
                     )
                     PlayerSheet.SUBTITLE -> SubtitleSheet(
                         subtitle = subtitle,
+                        fontScale = route.subtitleFontScale,
+                        onSelectFontScale = viewModel::setSubtitleScale,
                         onToggle = viewModel::toggleSubtitle,
                         onClear = viewModel::clearSubtitle,
                         onPick = launchSubtitlePicker,
@@ -1537,6 +1540,8 @@ private fun QueueSheet(
 @Composable
 private fun SubtitleSheet(
     subtitle: SubtitleState,
+    fontScale: SubtitleFontScale,
+    onSelectFontScale: (SubtitleFontScale) -> Unit,
     onToggle: () -> Unit,
     onClear: () -> Unit,
     onPick: () -> Unit,
@@ -1603,6 +1608,11 @@ private fun SubtitleSheet(
                     offsetMs = subtitle.offsetMs,
                     onShift = onOffsetShift,
                     onReset = onOffsetReset,
+                )
+                Spacer(Modifier.height(8.dp))
+                SubtitleFontScaleControl(
+                    scale = fontScale,
+                    onSelect = onSelectFontScale,
                 )
                 Spacer(Modifier.height(8.dp))
                 val clearInteraction = remember { MutableInteractionSource() }
@@ -1774,12 +1784,57 @@ private fun SubtitleOffsetControl(
     }
 }
 
+/** 字幕字号档位控制：小 / 标准 / 大，当前档位高亮且不可重复点击。 */
+@Composable
+private fun SubtitleFontScaleControl(
+    scale: SubtitleFontScale,
+    onSelect: (SubtitleFontScale) -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(VideoShapes.Inset)
+            .background(palette.surface)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(text = "字幕字号", style = MaterialTheme.typography.titleSmall, color = palette.text)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "当前：${scale.label}（只影响字幕叠加层，跨视频保留）",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.muted,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SubtitleFontScale.entries.forEach { option ->
+                OffsetButton(
+                    text = option.label,
+                    enabled = option != scale,
+                    selected = option == scale,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        haptics.tick()
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun OffsetButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
 ) {
     val palette = LocalVideoPalette.current
     val interaction = remember { MutableInteractionSource() }
@@ -1787,7 +1842,7 @@ private fun OffsetButton(
         modifier = modifier
             .pressBounce(interaction, pressedScale = 0.96f, enabled = enabled)
             .clip(VideoShapes.Pill)
-            .background(if (enabled) palette.surfaceAlt else Color.Transparent)
+            .background(if (enabled || selected) palette.surfaceAlt else Color.Transparent)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
@@ -1801,7 +1856,11 @@ private fun OffsetButton(
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) palette.text else palette.muted.copy(alpha = 0.55f),
+            color = when {
+                selected -> palette.accent
+                enabled -> palette.text
+                else -> palette.muted.copy(alpha = 0.55f)
+            },
             maxLines = 1,
         )
     }

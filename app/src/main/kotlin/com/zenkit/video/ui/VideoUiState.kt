@@ -12,6 +12,7 @@ import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleCue
+import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.playback.PlaybackPhase
 
 /** 视频库页签。 */
@@ -54,6 +55,8 @@ data class PlayerRoute(
     val resumeFromMs: Long = 0L,
     val subtitle: SubtitleState = SubtitleState(),
     val scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
+    /** 字幕叠加层字号档位（小 / 标准 / 大），跨视频保留。 */
+    val subtitleFontScale: SubtitleFontScale = SubtitleFontScale.DEFAULT,
 ) {
     val currentVideo: VideoItem? get() = queue.getOrNull(index)
     val hasQueue: Boolean get() = currentVideo != null

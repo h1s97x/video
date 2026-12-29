@@ -8,8 +8,9 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleFontScale
 
-/** 播放历史、倍速、循环模式、画面缩放、视频库排序与手势引导标记的 SharedPreferences 持久化。 */
+/** 播放历史、倍速、循环模式、画面缩放、视频库排序、字幕字号与手势引导标记的 SharedPreferences 持久化。 */
 class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -49,6 +50,13 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         prefs.edit().putInt(KEY_SORT, sort.ordinal).apply()
     }
 
+    override fun loadSubtitleScale(): SubtitleFontScale =
+        SubtitleFontScale.fromStored(prefs.getInt(KEY_SUBTITLE_SCALE, SubtitleFontScale.DEFAULT.ordinal))
+
+    override fun saveSubtitleScale(scale: SubtitleFontScale) {
+        prefs.edit().putInt(KEY_SUBTITLE_SCALE, scale.ordinal).apply()
+    }
+
     override fun loadGestureGuideSeen(): Boolean = prefs.getBoolean(KEY_GESTURE_GUIDE_SEEN, false)
 
     override fun saveGestureGuideSeen(seen: Boolean) {
@@ -62,6 +70,7 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         const val KEY_REPEAT_MODE = "repeat_mode"
         const val KEY_SCALE_MODE = "scale_mode"
         const val KEY_SORT = "sort"
+        const val KEY_SUBTITLE_SCALE = "subtitle_scale"
         const val KEY_GESTURE_GUIDE_SEEN = "gesture_guide_seen"
     }
 }

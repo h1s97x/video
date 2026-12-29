@@ -18,6 +18,7 @@ import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.ResumePolicy
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleCue
+import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
 import com.zenkit.video.domain.subtitle.SubtitleParser
 import com.zenkit.video.playback.PlaybackPhase
@@ -64,6 +65,9 @@ class VideoViewModel(
 
     private val initialRepeatMode: RepeatMode =
         runCatching { preferences.loadRepeatMode() }.getOrDefault(RepeatMode.DEFAULT)
+
+    private var subtitleFontScale: SubtitleFontScale =
+        runCatching { preferences.loadSubtitleScale() }.getOrDefault(SubtitleFontScale.DEFAULT)
 
     private var scaleMode: VideoScaleMode =
         runCatching { preferences.loadScaleMode() }.getOrDefault(VideoScaleMode.DEFAULT)
@@ -430,6 +434,22 @@ class VideoViewModel(
 
     // ---------- 历史与位置持久化 ----------
 
+    /** 设置字幕字号档位（小 / 标准 / 大）并持久化；播放中立即应用到字幕叠加层。 */
+    fun setSubtitleScale(scale: SubtitleFontScale) {
+        if (subtitleFontScale == scale) return
+        subtitleFontScale = scale
+        runCatching { preferences.saveSubtitleScale(scale) }
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(subtitleFontScale = scale))
+        }
+    }
+
+    /** 按 小 → 标准 → 大 循环切换字幕字号。 */
+    fun cycleSubtitleScale() {
+        setSubtitleScale(subtitleFontScale.next())
+    }
+
     /** 播放器每秒（或每次刷新位置）调用：节流写入播放历史，便于中断后续播。 */
     fun onPositionTick(positionMs: Long) {
         val route = _state.value.player ?: return
@@ -555,6 +575,7 @@ class VideoViewModel(
             resumeFromMs = resumeFromMs,
             subtitle = subtitle,
             scaleMode = scaleMode,
+            subtitleFontScale = subtitleFontScale,
         )
         _state.update { it.copy(player = route) }
 

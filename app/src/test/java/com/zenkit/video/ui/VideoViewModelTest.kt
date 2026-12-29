@@ -10,6 +10,7 @@ import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleFile
+import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
 import com.zenkit.video.playback.VideoPlayer
@@ -56,12 +57,14 @@ class VideoViewModelTest {
         var repeatMode: RepeatMode = RepeatMode.DEFAULT
         var scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT
         var sort: VideoSort = VideoSort.DEFAULT
+        var subtitleScale: SubtitleFontScale = SubtitleFontScale.DEFAULT
         var gestureGuideSeen: Boolean = false
         var saveHistoryCount: Int = 0
         var saveSpeedCount: Int = 0
         var saveRepeatModeCount: Int = 0
         var saveScaleModeCount: Int = 0
         var saveSortCount: Int = 0
+        var saveSubtitleScaleCount: Int = 0
         var saveGestureGuideSeenCount: Int = 0
 
         override fun loadHistory(): List<HistoryEntry> = history
@@ -92,6 +95,12 @@ class VideoViewModelTest {
         override fun saveSort(sort: VideoSort) {
             this.sort = sort
             saveSortCount++
+        }
+
+        override fun loadSubtitleScale(): SubtitleFontScale = subtitleScale
+        override fun saveSubtitleScale(scale: SubtitleFontScale) {
+            subtitleScale = scale
+            saveSubtitleScaleCount++
         }
 
         override fun loadGestureGuideSeen(): Boolean = gestureGuideSeen
@@ -267,6 +276,7 @@ class VideoViewModelTest {
         repeatMode: RepeatMode = RepeatMode.DEFAULT,
         scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
         sort: VideoSort = VideoSort.DEFAULT,
+        subtitleScale: SubtitleFontScale = SubtitleFontScale.DEFAULT,
         gestureGuideSeen: Boolean = false,
         clock: () -> Long = { 1_700_000_500_000L },
     ): Env {
@@ -277,6 +287,7 @@ class VideoViewModelTest {
             this.repeatMode = repeatMode
             this.scaleMode = scaleMode
             this.sort = sort
+            this.subtitleScale = subtitleScale
             this.gestureGuideSeen = gestureGuideSeen
         }
         val player = FakePlayer()
@@ -1414,5 +1425,52 @@ class VideoViewModelTest {
         env.vm.refresh()
         env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
         assertEquals(RepeatMode.OFF, env.vm.state.value.player?.repeatMode)
+    }
+
+    // ---------- 字幕字号 ----------
+
+    @Test
+    fun subtitleScaleCyclesPersistsAndRestores() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.player.becomeReady()
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText)
+        env.vm.loadSubtitleFromUri("content://doc/1", "sub.srt")
+
+        assertEquals(SubtitleFontScale.NORMAL, env.vm.state.value.player?.subtitleFontScale)
+        env.vm.cycleSubtitleScale()
+        assertEquals(SubtitleFontScale.LARGE, env.vm.state.value.player?.subtitleFontScale)
+        assertEquals(SubtitleFontScale.LARGE, env.prefs.subtitleScale)
+        assertEquals(1, env.prefs.saveSubtitleScaleCount)
+
+        env.vm.cycleSubtitleScale()
+        assertEquals(SubtitleFontScale.SMALL, env.vm.state.value.player?.subtitleFontScale)
+        env.vm.cycleSubtitleScale()
+        assertEquals(SubtitleFontScale.NORMAL, env.vm.state.value.player?.subtitleFontScale)
+        assertEquals(3, env.prefs.saveSubtitleScaleCount)
+
+        // 同值不重复保存
+        env.vm.setSubtitleScale(SubtitleFontScale.NORMAL)
+        assertEquals(3, env.prefs.saveSubtitleScaleCount)
+
+        // 设置后跨视频保留：重新打开仍为新档位
+        env.vm.setSubtitleScale(SubtitleFontScale.LARGE)
+        env.vm.closePlayer()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertEquals(SubtitleFontScale.LARGE, env.vm.state.value.player?.subtitleFontScale)
+    }
+
+    @Test
+    fun subtitleScalePersistsWithoutActivePlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.setSubtitleScale(SubtitleFontScale.LARGE)
+        assertEquals(SubtitleFontScale.LARGE, env.prefs.subtitleScale)
+        assertEquals(1, env.prefs.saveSubtitleScaleCount)
+
+        val restarted = newEnv(videos = listOf(sampleVideo(1)), subtitleScale = SubtitleFontScale.SMALL)
+        restarted.vm.refresh()
+        restarted.vm.openPlayer(restarted.vm.state.value.libraryQueue, 1L)
+        assertEquals(SubtitleFontScale.SMALL, restarted.vm.state.value.player?.subtitleFontScale)
     }
 }
