@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 冷启动窗口底色，与 VideoTheme 浅色 background（ZenKitColors.LightBackground）一致，避免启动白闪 -->
+    <color name="window_background">#FFE3E4E6</color>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式使用深色窗口主题与深色窗口底色，避免 Android 12+ 闪屏与首帧前显示白底 -->
+    <style name="Theme.ZenKitVideo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>
