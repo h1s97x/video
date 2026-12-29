@@ -19,6 +19,10 @@ The format is based on Keep a Changelog.
 - 缩略图磁盘缓存：新增纯 Kotlin `ThumbnailDiskCache`（64 MB / 500 条 LRU，按最后修改时间淘汰，先写临时文件再改名），`VideoThumbnailLoader` 在内存缓存未命中时先读磁盘、解码后以 JPEG 85 写盘，`AppContainer` 注入 `cacheDir/thumbnails`。
 - Android 13+ 通知权限主动申请：`PermissionPolicy` 增加 `POST_NOTIFICATIONS` 与 `needsNotificationPermission`，`VideoApp` 在已获视频权限且首次进入播放器时申请一次通知权限。
 - 硬解失败软解回退：`ExoPlayerVideoPlayer` 通过 `DefaultRenderersFactory.setEnableDecoderFallback(true)` 在硬件解码器不可用时自动回退软件解码。
+- 视频库过滤隐藏目录：新增纯 Kotlin `VideoVisibility`，路径中任一段以 `.` 开头（不含 `.` / `..`）的视频在扫描时被过滤，`MediaStoreVideoSource` 扫描结束后调用；新增 `VideoVisibilityTest` 单测。
+- 首次手势引导层：`VideoPreferences` 新增 `loadGestureGuideSeen` / `saveGestureGuideSeen`（`gesture_guide_seen`），`VideoUiState` 新增 `showGestureGuide`，`VideoViewModel` 新增 `dismissGestureGuide`；首次进入播放器显示「手势与操作」半透明引导层（单击、双击、长按、横滑、竖滑说明），点「知道了」、遮罩或按返回键关闭并持久化，之后不再显示；新增 2 个 `VideoViewModel` 单测。
+- 触控锁定：播放器顶栏新增「锁定触控」按钮，锁定后收起控制层与面板、停止长按倍速，手势层只响应单击显隐「触控已锁定 / 解锁」提示，双击、长按与横竖滑全部忽略；点「解锁」、按返回键、切换视频或进入画中画时解除锁定；`VideoIcons` 新增 `Lock` 图标。
+- 通知栏与媒体会话封面：`PlaybackService` 为通知增加大图标并为 `MediaMetadata` 写入 `METADATA_KEY_ALBUM_ART`，封面取自缩略图加载器（先读内存缓存，未命中异步加载 512px 并刷新通知），按当前视频 id 校验，`onDestroy` 取消在途加载。
 
 ### Changed
 
