@@ -30,6 +30,13 @@ The format is based on Keep a Changelog.
 - 手势 HUD 在拖动过程中不再提前消失（仅在松手后开始计时自动隐藏）。
 - 外挂字幕自动匹配在 Android 16 上始终为空：`MediaStore.Files` 查询的条件列名由裸 `display_name` 改为 `_display_name`（MediaProvider 的严格 SQL 校验会以 `Invalid token display_name` 拒绝整个查询，异常被吞掉后表现为查不到字幕）；同时查询条件放宽为 `media_type = 5（字幕）或 0（无类型）`，覆盖系统未映射 MIME 的 `.vtt` / `.ass` / `.ssa`；条件与参数抽到纯 Kotlin `SidecarQuery`（新增 6 个单测），查询 / 读取失败时改为记录警告日志。
 
+## [0.0.1] - 2026-12-29
+
+### 变更
+
+- 套件统一发布：版本号统一为 `0.0.1`（`VERSION_NAME=0.0.1`，`VERSION_CODE=1`），与 ZenKit 其余 App 对齐。
+- 包名 / `applicationId` 未改动，功能与代码逻辑无变更。
+
 ## [1.0.0] - 2026-12-28
 
 ### Added
