@@ -114,11 +114,17 @@ private fun VideoPalette.toColorScheme(): ColorScheme {
 
 object VideoShapes {
     val Pill = RoundedCornerShape(50)
+    val Badge = Pill
     val Thumb = RoundedCornerShape(14.dp)
+
+    /** 底部面板 / 列表里的行条目（倍速、队列、关闭字幕等）。 */
+    val Tile = RoundedCornerShape(14.dp)
+
+    /** 面板内的说明卡片、内嵌操作块。 */
+    val Inset = RoundedCornerShape(16.dp)
     val Cover = RoundedCornerShape(18.dp)
     val Card = RoundedCornerShape(20.dp)
     val Sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val Badge = RoundedCornerShape(50)
 }
 
 private val VideoTypography = Typography(

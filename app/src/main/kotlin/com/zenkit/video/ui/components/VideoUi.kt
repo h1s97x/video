@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -220,6 +222,7 @@ fun FilterPill(
             .clip(VideoShapes.Pill)
             .background(container)
             .border(1.dp, borderColor, VideoShapes.Pill)
+            .semantics { this.selected = selected }
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(
@@ -257,6 +260,7 @@ fun RoundIconButton(
     spinning: Boolean = false,
 ) {
     val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val spin = rememberInfiniteTransition(label = "spinning")
     val angle by spin.animateFloat(
@@ -279,7 +283,10 @@ fun RoundIconButton(
                 interactionSource = interactionSource,
                 indication = ripple(color = (tint ?: palette.text).copy(alpha = 0.16f)),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptics.tick()
+                    onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
