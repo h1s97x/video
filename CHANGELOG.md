@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to ZenKit Video will be documented in this file.
+All notable changes to Video will be documented in this file.
 
 The format is based on Keep a Changelog.
 
@@ -12,8 +12,17 @@ The format is based on Keep a Changelog.
 - 画中画（PiP）：新增纯 Kotlin `PipPolicy`（宽高比夹紧到 0.4184–2.39，非法回退 16:9，换算千分比 `Rational`）；`MainActivity` 声明 `supportsPictureInPicture`、`configChanges` 与 `singleTop`，播放器内点右上角画中画按钮进入小窗，Android 12+ 通过 `setAutoEnterEnabled` 在播放中按 Home 自动进入，Android 12 以下在 `onUserLeaveHint` 主动进入，并提供上一首 / 播放暂停 / 下一首 `RemoteAction`；进入小窗后 `PlayerScreen` 隐藏手势、控制层、面板、HUD、缓冲与错误覆盖层，只保留画面与字幕（缩小字号与底边距），退出小窗恢复控制层；`VideoIcons` 新增 `Pip` 图标。
 - 外挂字幕格式扩展：新增 `SubtitleFormat` / `SubtitleParser` 统一入口，按扩展名与内容自动识别 SRT、WebVTT、ASS / SSA，并在扩展名与内容不符时回退尝试其余解析器；新增 `VttParser`（跳过 `WEBVTT` 头与 `NOTE` / `STYLE` / `REGION` 块，剥离 `<v>` / `<c>` / 时间戳等内联标签并还原常见实体）与 `AssParser`（只解析 `[Events]` 段的 `Dialogue:`，支持自定义 `Format` 列顺序、厘秒时间、`\N` / `\n` / `\h` 转义，去掉 `{...}` 覆盖标签，跳过 `Comment:`）；`SubtitleMatcher` 限定支持的扩展名并支持 `.vtt` / `.ass` / `.ssa` 语言后缀；`MediaStoreVideoSource.findSidecarSubtitles` 同时查询 srt / vtt / ass / ssa；播放器字幕面板文案与错误提示同步。
 - 外挂字幕权限引导：Android 11+ 上 `.vtt` / `.ass` / `.ssa` 属于非媒体文件，仅持视频读取权限时 MediaStore 不返回（Android 16 实测 `.srt` 可见可读、`.vtt` / `.ass` 返回空行）；`AndroidManifest.xml` 声明可选权限 `MANAGE_EXTERNAL_STORAGE`，字幕面板在没有字幕且未授权时显示系统限制说明与「开启所有文件访问权限」入口（跳转本应用的专属授权页，失败时回退到所有文件访问列表）；从设置返回后调用 `VideoViewModel.retryAutoSubtitle()` 重新扫描并加载，已有字幕时不覆盖；新增 3 个 `VideoViewModel` 单测；不授予时仍可通过系统文件选择器手动选择字幕文件。
+- 画面比例切换：新增纯 Kotlin `VideoScaleMode`（原始 / 裁剪 / 铺满）并持久化（`scale_mode`）；`VideoPlayer` 与 `VideoSurfaceHost` 新增 `setVideoScalingMode`，`ExoPlayerVideoPlayer` 把原始与铺满映射为等比适配、裁剪映射为 Media3 居中裁剪模式；铺满由 `VideoSurfaceStage` 对按比例适配的 `SurfaceView` 做非等比拉伸；播放器底部新增「画面 X」胶囊切换并显示 HUD 提示。
+- 视频库排序：新增纯 Kotlin `VideoSort` / `VideoSorter`，支持最新 / 最旧 / 名称 / 最大 / 最长五种排序（并列时回退到添加时间与 id）；`VideoUiState` 增加 `sort`、`sortedVideos` 与非默认排序下扁平的 `libraryQueue`；视频库顶栏新增「排序 · X」下拉菜单，目录详情与播放队列同步排序并持久化（`sort`）。
+- 字幕时间偏移：新增纯 Kotlin `SubtitleOffset`（0.5 秒步进、±30 秒夹紧、中文描述），`SubtitleTrack.cueAt(positionMs, offsetMs)` 按偏移换算取字幕；`SubtitleState` 增加 `offsetMs`，`VideoViewModel` 增加 `shiftSubtitleOffset` / `resetSubtitleOffset` 并在切换视频时重置；字幕面板新增「提前 0.5 秒 / 复位 / 延后 0.5 秒」控制。
+- 长按临时 2× 倍速：`GestureMath.BOOST_SPEED = 2.0f`，`VideoViewModel` 增加 `startBoostSpeed` / `stopBoostSpeed`（只临时调整播放内核倍速，不写入偏好，松开后恢复用户倍速），播放器手势层接入长按与松开恢复并显示常驻 HUD。
+- 缩略图磁盘缓存：新增纯 Kotlin `ThumbnailDiskCache`（64 MB / 500 条 LRU，按最后修改时间淘汰，先写临时文件再改名），`VideoThumbnailLoader` 在内存缓存未命中时先读磁盘、解码后以 JPEG 85 写盘，`AppContainer` 注入 `cacheDir/thumbnails`。
+- Android 13+ 通知权限主动申请：`PermissionPolicy` 增加 `POST_NOTIFICATIONS` 与 `needsNotificationPermission`，`VideoApp` 在已获视频权限且首次进入播放器时申请一次通知权限。
+- 硬解失败软解回退：`ExoPlayerVideoPlayer` 通过 `DefaultRenderersFactory.setEnableDecoderFallback(true)` 在硬件解码器不可用时自动回退软件解码。
 
 ### Changed
+
+- 视频库缩略图缓存由仅内存扩展为内存 + 磁盘两级缓存，重启应用后可直接复用上次生成的缩略图，并随缓存容量限制自动淘汰最旧条目。
 
 - 播放器转场与控制反馈统一：全屏播放器浮层改为淡入并自下轻推进场、退出淡出回落；控制层顶部栏 / 底部栏上下滑入滑出、中部播放控制淡入并微放大；续播提示、手势 HUD、错误覆盖层改为带最后内容保留的 `AnimatedVisibility`（滑入 / 缩放淡出）；底部面板统一 28dp 顶部圆角 `VideoShapes.Sheet`；倍速行改用 `selectable(Role.RadioButton)` 选择语义，队列行支持条目位移动画，倍速 / 队列 / 字幕面板各行与「关闭字幕」「开启所有文件访问权限」「选择字幕文件」按钮统一 `pressBounce`、轻触感与圆角 token；字幕选择主按钮改用 `heightIn(min = 48.dp)` 并加强调色投影，顶栏圆形按钮与底部功能胶囊内置触感反馈。
 - 视频库视觉与动效升级：四个列表（全部 / 目录 / 最近 / 搜索）与目录详情统一加入错峰入场（`staggeredAppear` + `animateItem`），首次加载由居中转圈改为与真实卡片同尺寸的闪光骨架屏（`LibrarySkeleton`），目录顶栏进出改为横向滑入滑出转场；各页签与目录详情的 `LazyListState` 提升到页面级并用 `rememberSaveable` 保存，刷新、切页签、开关搜索后保留滚动位置，搜索关键词变化时结果列表回到顶部。
