@@ -53,6 +53,8 @@ The format is based on Keep a Changelog.
 - 倍速持久化失败时当前播放被中断：`VideoViewModel.setSpeed` 与其他偏好写入一致改为容错处理，存储异常只忽略持久化、仍把新倍速应用到播放内核；字幕解码失败提示补充 UTF-16 编码说明，与 `SubtitleDecoder` 实际支持的 UTF-8 / UTF-16 / GBK 一致。
 - 纯逻辑层单测补齐：为 domain / data 层的解析器、编解码、手势换算、排序分组、时间轴、权限与缩略图缓存补齐边界 / 异常 / 空态用例（单测总数 221 → 297）。
 - 同名视频跨目录串用字幕：`SubtitleMatcher` 新增 `isSameFolder`（忽略大小写、首尾斜杠与反斜杠），`MediaStoreVideoSource.findSidecarSubtitles` 在多个同名候选里优先只取与视频同目录的字幕，同目录没有候选或系统未提供目录信息时退回仅按文件名匹配；新增 2 个单测。
+- SRT 漏写块间空行时下一条字幕丢失并混入上一条正文：`SrtParser` 在收集字幕正文时识别下一条的「时间行」或「纯数字序号 + 时间行」并结束当前块，漏写空行分隔的 SRT 也能逐条解析，普通纯数字正文（后面不跟时间行）仍保留为字幕文本；新增 2 个单测。
+- 时间戳小时数不可解析或溢出时返回错误时间：`SrtParser.parseTimestamp` 与 VTT / ASS 共用的 `SubtitleTime.parse` 不再把不可解析的超长小时数当作 0，并对超出 `Long` 毫秒范围的小时数返回 `null`（对应字幕块被跳过，不再产生负数或垃圾时间）；补充 4 个单测（单测总数 299 → 302）。
 
 ## [0.0.1] - 2026-12-29
 
