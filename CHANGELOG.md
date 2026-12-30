@@ -6,6 +6,8 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-30
+
 ### Added
 
 - 后台播放与通知栏媒体控制：新增 `PlaybackService`（`mediaPlayback` 前台服务），使用平台 `MediaSession` + `Notification.MediaStyle` 提供上一首 / 播放暂停 / 下一首 / 关闭四个操作，通知标题为视频名、副标题为“序号 / 总数 · 时长”，点击通知回到播放器，锁屏 / 耳机按键经 `MediaSession.Callback` 转发到播放内核；`VideoPlayer` 新增 `play()`（暂停后继续，播完从头重播）；`ExoPlayerVideoPlayer` 在队列非空时启动服务、清空队列或释放时停止服务；`AndroidManifest.xml` 声明 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`POST_NOTIFICATIONS` 与 `PlaybackService`；新增 6 个通知状态栏矢量图标（`ic_stat_video` / `play` / `pause` / `previous` / `next` / `close`）与通知渠道文案。
