@@ -17,7 +17,6 @@ import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.ResumePolicy
 import com.zenkit.video.domain.playback.VideoScaleMode
-import com.zenkit.video.domain.subtitle.SubtitleCue
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
 import com.zenkit.video.domain.subtitle.SubtitleParser
@@ -102,6 +101,9 @@ class VideoViewModel(
 
     /** 是否正在等待外部界面（系统文件选择器等）返回；期间切后台不暂停播放。 */
     private var externalPickerOpen: Boolean = false
+
+    /** 当前视频已选中的内嵌字幕轨 id；切换视频 / 退出播放器时重置。 */
+    private var embeddedTrackId: String? = null
 
     private val playerListener: (PlayerSnapshot) -> Unit = { onPlayerSnapshot(it) }
 
@@ -215,6 +217,7 @@ class VideoViewModel(
         appliedVideoId = -1L
         finishedRecordedForId = -1L
         boostActive = false
+        embeddedTrackId = null
         _state.update { it.copy(player = null) }
         player.stop()
     }
@@ -330,6 +333,11 @@ class VideoViewModel(
     // ---------- 字幕 ----------
 
     fun toggleSubtitle() {
+        if (_state.value.player == null) return
+        if (embeddedTrackId != null) {
+            selectEmbeddedTrack(null)
+            return
+        }
         _state.update { s ->
             val route = s.player ?: return@update s
             s.copy(player = route.copy(subtitle = route.subtitle.copy(visible = !route.subtitle.visible)))
@@ -338,31 +346,97 @@ class VideoViewModel(
 
     fun clearSubtitle() {
         val route = _state.value.player ?: return
-        if (!route.subtitle.hasTrack && route.subtitle.fileName == null && !route.subtitle.loading) return
+        if (!route.subtitle.hasTrack && route.subtitle.fileName == null && !route.subtitle.loading &&
+            embeddedTrackId == null
+        ) {
+            return
+        }
         subtitleJob?.cancel()
+        deactivateEmbeddedTrack()
         setSubtitleState(SubtitleState())
     }
 
-    /** 手动选择字幕文件（系统文件选择器返回的 content URI）。 */
+    /** 当前视频已加载的外挂字幕轨之间切换；未知轨道忽略，切换后自动显示字幕并关闭内嵌字幕。 */
+    fun selectSubtitleTrack(trackId: String) {
+        val route = _state.value.player ?: return
+        val subtitle = route.subtitle
+        if (subtitle.tracks.none { it.id == trackId }) return
+        if (subtitle.selectedId == trackId && subtitle.visible && embeddedTrackId == null) return
+        deactivateEmbeddedTrack()
+        _state.update { s ->
+            val current = s.player ?: return@update s
+            s.copy(
+                player = current.copy(
+                    subtitle = current.subtitle.copy(selectedId = trackId, visible = true),
+                    selectedEmbeddedTrackId = null,
+                    embeddedCue = null,
+                ),
+            )
+        }
+    }
+
+    /**
+     * 选择视频容器的内嵌字幕轨（[trackId] 为 null 时关闭内嵌字幕并恢复外挂字幕显示）。
+     * 未知轨道忽略。
+     */
+    fun selectEmbeddedTrack(trackId: String?) {
+        val route = _state.value.player ?: return
+        if (trackId != null && route.embeddedTracks.none { it.id == trackId }) return
+        if (embeddedTrackId == trackId) return
+        embeddedTrackId = trackId
+        runCatching { player.selectEmbeddedTrack(trackId) }
+        _state.update { s ->
+            val current = s.player ?: return@update s
+            s.copy(
+                player = current.copy(
+                    selectedEmbeddedTrackId = trackId,
+                    embeddedCue = if (trackId == null) null else current.embeddedCue,
+                    subtitle = if (trackId != null) {
+                        current.subtitle.copy(visible = false)
+                    } else {
+                        current.subtitle.copy(visible = current.subtitle.hasTrack)
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun deactivateEmbeddedTrack() {
+        if (embeddedTrackId == null) return
+        embeddedTrackId = null
+        runCatching { player.selectEmbeddedTrack(null) }
+    }
+
+    /** 手动选择字幕文件（系统文件选择器返回的 content URI）：已有外挂轨时追加并选中新轨。 */
     fun loadSubtitleFromUri(uri: String, displayName: String) {
-        val video = _state.value.player?.currentVideo ?: return
+        val route = _state.value.player ?: return
+        val video = route.currentVideo ?: return
+        val previous = route.subtitle
         subtitleJob?.cancel()
-        setSubtitleState(SubtitleState(loading = true))
+        setSubtitleState(previous.copy(loading = true))
         subtitleJob = workScope.launch {
             val text = runCatching { withContext(io) { repository.loadSubtitleText(uri) } }.getOrNull()
             if (_state.value.player?.currentVideo?.id != video.id) return@launch
             if (text == null) {
-                setSubtitleState(SubtitleState())
+                setSubtitleState(previous.copy(loading = false))
                 _state.update { it.copy(error = ERROR_SUBTITLE_DECODE) }
                 return@launch
             }
             val cues = runCatching { SubtitleParser.parse(text, displayName) }.getOrDefault(emptyList())
             if (cues.isEmpty()) {
-                setSubtitleState(SubtitleState())
+                setSubtitleState(previous.copy(loading = false))
                 _state.update { it.copy(error = ERROR_SUBTITLE_EMPTY) }
             } else {
+                val track = SubtitleTrackInfo(id = uri, fileName = displayName, cues = cues, autoDetected = false)
+                val tracks = previous.tracks.filterNot { it.id == uri } + track
+                deactivateEmbeddedTrack()
                 setSubtitleState(
-                    SubtitleState(cues = cues, visible = true, fileName = displayName, autoDetected = false),
+                    SubtitleState(
+                        tracks = tracks,
+                        selectedId = uri,
+                        visible = true,
+                        offsetMs = previous.offsetMs,
+                    ),
                 )
             }
         }
@@ -383,29 +457,47 @@ class VideoViewModel(
     private fun startAutoSubtitle(video: VideoItem) {
         subtitleJob?.cancel()
         subtitleJob = workScope.launch {
-            val found = runCatching {
+            val tracks = runCatching {
                 withContext(io) {
-                    for (file in repository.findSidecarSubtitles(video)) {
-                        val text = repository.loadSubtitleText(file.uri) ?: continue
-                        val cues = SubtitleParser.parse(text, file.displayName)
-                        if (cues.isNotEmpty()) return@withContext AutoSubtitle(file.displayName, cues)
-                    }
-                    null
+                    repository.findSidecarSubtitles(video).mapNotNull { file ->
+                        val text = repository.loadSubtitleText(file.uri) ?: return@mapNotNull null
+                        val cues = runCatching { SubtitleParser.parse(text, file.displayName) }
+                            .getOrDefault(emptyList())
+                        if (cues.isEmpty()) {
+                            null
+                        } else {
+                            SubtitleTrackInfo(
+                                id = file.uri,
+                                fileName = file.displayName,
+                                cues = cues,
+                                autoDetected = true,
+                            )
+                        }
+                    }.distinctBy { it.id }
                 }
-            }.getOrNull()
+            }.getOrNull().orEmpty()
             if (_state.value.player?.currentVideo?.id != video.id) return@launch
             setSubtitleState(
-                if (found == null) {
+                if (tracks.isEmpty()) {
                     SubtitleState()
                 } else {
-                    SubtitleState(cues = found.cues, visible = true, fileName = found.fileName, autoDetected = true)
+                    SubtitleState(tracks = tracks, selectedId = tracks.first().id, visible = true)
                 },
             )
         }
     }
 
     private fun setSubtitleState(subtitle: SubtitleState) {
-        _state.update { s -> s.copy(player = s.player?.copy(subtitle = subtitle)) }
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(
+                player = route.copy(
+                    subtitle = subtitle,
+                    selectedEmbeddedTrackId = embeddedTrackId,
+                    embeddedCue = if (embeddedTrackId == null) null else route.embeddedCue,
+                ),
+            )
+        }
     }
 
     /** 调整字幕时间偏移（[steps] 个 0.5 秒步进：正数延后、负数提前）；没有字幕时忽略。 */
@@ -556,6 +648,7 @@ class VideoViewModel(
             // 内核被清空（stop）：若界面仍认为在播放则收起播放器
             if (_state.value.player != null) _state.update { it.copy(player = null) }
             appliedVideoId = -1L
+            embeddedTrackId = null
             return
         }
         val video = snapshot.currentVideo ?: return
@@ -569,6 +662,7 @@ class VideoViewModel(
             appliedVideoId = video.id
             finishedRecordedForId = -1L
             subtitleJob?.cancel()
+            embeddedTrackId = null
             val saved = PlaybackHistory.find(_state.value.history, video.id)
             val resume = if (saved != null) ResumePolicy.resumePosition(saved.positionMs, saved.durationMs) else 0L
             resumeFromMs = resume
@@ -593,6 +687,9 @@ class VideoViewModel(
             subtitle = subtitle,
             scaleMode = scaleMode,
             subtitleFontScale = subtitleFontScale,
+            embeddedTracks = snapshot.embeddedTracks,
+            selectedEmbeddedTrackId = embeddedTrackId,
+            embeddedCue = if (embeddedTrackId != null) snapshot.embeddedCue else null,
         )
         _state.update { it.copy(player = route) }
 
@@ -605,8 +702,6 @@ class VideoViewModel(
         loadJob?.cancel()
         subtitleJob?.cancel()
     }
-
-    private class AutoSubtitle(val fileName: String, val cues: List<SubtitleCue>)
 
     companion object {
         const val ERROR_LOAD_VIDEOS = "读取视频失败，请稍后重试"

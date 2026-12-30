@@ -11,6 +11,7 @@ import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
+import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
 import com.zenkit.video.playback.VideoPlayer
@@ -227,6 +228,16 @@ class VideoViewModelTest {
             emit(snapshot.copy(repeatMode = mode))
         }
 
+        override fun selectEmbeddedTrack(trackId: String?) {
+            calls += "selectEmbedded:$trackId"
+            emit(
+                snapshot.copy(
+                    embeddedTracks = snapshot.embeddedTracks.map { it.copy(selected = it.id == trackId) },
+                    embeddedCue = if (trackId == null) null else snapshot.embeddedCue,
+                ),
+            )
+        }
+
         override fun currentPositionMs(): Long = positionMs
 
         override fun release() {
@@ -261,6 +272,16 @@ class VideoViewModelTest {
 
         fun fail(message: String = "无法播放该视频") {
             emit(snapshot.copy(error = message, isPlaying = false))
+        }
+
+        /** 模拟内核解析到内嵌字幕轨。 */
+        fun setEmbeddedTracks(tracks: List<EmbeddedTextTrack>, cue: String? = null) {
+            emit(snapshot.copy(embeddedTracks = tracks, embeddedCue = cue))
+        }
+
+        /** 模拟内核回调当前时刻的内嵌字幕文本。 */
+        fun setEmbeddedCue(cue: String?) {
+            emit(snapshot.copy(embeddedCue = cue))
         }
     }
 
@@ -1005,6 +1026,142 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun autoSubtitleLoadsAllValidSidecarsAndSelectsFirst() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        val zhText = "1\n00:00:02,000 --> 00:00:04,000\n中文字幕"
+        val enText = "1\n00:00:02,000 --> 00:00:04,000\nEnglish"
+        env.repo.subtitles = mapOf(
+            1L to listOf(
+                SubtitleFile("视频1.srt", "Movies/", "content://sub/zh"),
+                SubtitleFile("视频1.en.srt", "Movies/", "content://sub/en"),
+                SubtitleFile("视频1.ja.srt", "Movies/", "content://sub/bad"),
+            ),
+        )
+        env.repo.subtitleTexts = mapOf(
+            "content://sub/zh" to zhText,
+            "content://sub/en" to enText,
+            "content://sub/bad" to null,
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        val subtitle = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertTrue(subtitle.hasTrack)
+        assertEquals(2, subtitle.tracks.size)
+        assertTrue(subtitle.canSwitch)
+        assertEquals("content://sub/zh", subtitle.selectedTrack?.id)
+        assertEquals("视频1.srt", subtitle.fileName)
+        assertEquals(listOf("中文字幕"), subtitle.cues.single().lines)
+        assertTrue(subtitle.autoDetected)
+        assertEquals("视频1.en.srt", subtitle.tracks[1].fileName)
+
+        env.vm.selectSubtitleTrack("content://sub/en")
+        val switched = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals("视频1.en.srt", switched.fileName)
+        assertEquals(listOf("English"), switched.cues.single().lines)
+        assertEquals("content://sub/en", switched.selectedTrack?.id)
+    }
+
+    @Test
+    fun selectSubtitleTrackIgnoresUnknownIdAndRestoresVisibility() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        val vttText = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nVTT 字幕"
+        env.repo.subtitles = mapOf(
+            1L to listOf(
+                SubtitleFile("视频1.srt", "Movies/", "content://sub/srt"),
+                SubtitleFile("视频1.vtt", "Movies/", "content://sub/vtt"),
+            ),
+        )
+        env.repo.subtitleTexts = mapOf("content://sub/srt" to srtText, "content://sub/vtt" to vttText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.vm.toggleSubtitle()
+        assertEquals(false, env.vm.state.value.player?.subtitle?.visible)
+
+        env.vm.selectSubtitleTrack("content://sub/unknown")
+        val unchanged = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals("视频1.srt", unchanged.fileName)
+        assertEquals(false, unchanged.visible)
+
+        env.vm.selectSubtitleTrack("content://sub/vtt")
+        val after = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals("视频1.vtt", after.fileName)
+        assertTrue(after.visible)
+        assertEquals(listOf("VTT 字幕"), after.cues.single().lines)
+
+        // 已在目标轨且可见时重复点击无副作用
+        val before = env.vm.state.value.player?.subtitle
+        env.vm.selectSubtitleTrack("content://sub/vtt")
+        assertEquals(before, env.vm.state.value.player?.subtitle)
+    }
+
+    @Test
+    fun manualSubtitleAppendsMultipleTracksAndSwitchesByUri() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        val firstText = "1\n00:00:01,000 --> 00:00:02,000\n第一条"
+        val secondText = "1\n00:00:03,000 --> 00:00:04,000\n第二条"
+        val updatedFirstText = "1\n00:00:05,000 --> 00:00:06,000\n第一条已更新"
+        env.repo.subtitleTexts = mapOf(
+            "content://doc/1" to firstText,
+            "content://doc/2" to secondText,
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.loadSubtitleFromUri("content://doc/1", "第一条.srt")
+        env.vm.loadSubtitleFromUri("content://doc/2", "第二条.srt")
+        val two = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals(2, two.tracks.size)
+        assertTrue(two.canSwitch)
+        assertEquals("content://doc/2", two.selectedTrack?.id)
+        assertEquals("第二条.srt", two.fileName)
+        assertFalse(two.autoDetected)
+        assertEquals(listOf("第二条"), two.cues.single().lines)
+
+        env.vm.selectSubtitleTrack("content://doc/1")
+        val first = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals("第一条.srt", first.fileName)
+        assertEquals(listOf("第一条"), first.cues.single().lines)
+
+        // 再次选择同一个 URI：替换旧轨道而不是重复追加，并选中新内容
+        env.repo.subtitleTexts = env.repo.subtitleTexts + ("content://doc/1" to updatedFirstText)
+        env.vm.loadSubtitleFromUri("content://doc/1", "第一条.srt")
+        val replaced = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals(2, replaced.tracks.size)
+        assertEquals("content://doc/1", replaced.selectedTrack?.id)
+        assertEquals(listOf("第一条已更新"), replaced.cues.single().lines)
+    }
+
+    @Test
+    fun manualSubtitleFailureKeepsExistingTracks() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.srt", "Movies/", "content://sub/1")))
+        env.repo.subtitleTexts = mapOf(
+            "content://sub/1" to srtText,
+            "content://doc/bad" to null,
+            "content://doc/empty" to "不是字幕",
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.loadSubtitleFromUri("content://doc/bad", "坏字幕.srt")
+        assertEquals(VideoViewModel.ERROR_SUBTITLE_DECODE, env.vm.state.value.error)
+        val afterDecode = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals(1, afterDecode.tracks.size)
+        assertEquals("视频1.srt", afterDecode.fileName)
+        assertTrue(afterDecode.autoDetected)
+        assertFalse(afterDecode.loading)
+
+        env.vm.consumeError()
+        env.vm.loadSubtitleFromUri("content://doc/empty", "空字幕.srt")
+        assertEquals(VideoViewModel.ERROR_SUBTITLE_EMPTY, env.vm.state.value.error)
+        val afterEmpty = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals(1, afterEmpty.tracks.size)
+        assertEquals("视频1.srt", afterEmpty.fileName)
+        assertFalse(afterEmpty.loading)
+    }
+
+    @Test
     fun autoSubtitleMatchesVttSidecar() {
         val env = newEnv(videos = listOf(sampleVideo(1)))
         env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.vtt", "Movies/", "content://sub/vtt")))
@@ -1153,6 +1310,126 @@ class VideoViewModelTest {
         assertEquals(1L, back.currentVideo?.id)
         assertFalse(back.subtitle.hasTrack)
         assertNull(back.subtitle.fileName)
+    }
+
+    @Test
+    fun embeddedSubtitleTracksAreExposedAndSelectable() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.srt", "Movies/", "content://sub/1")))
+        env.repo.subtitleTexts = mapOf("content://sub/1" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertTrue(env.vm.state.value.player?.subtitle?.visible == true)
+
+        val tracks = listOf(
+            EmbeddedTextTrack(id = "embedded-0-0", label = "中文", language = "zh", selected = false),
+            EmbeddedTextTrack(id = "embedded-0-1", label = "English", language = "en", selected = false),
+        )
+        env.player.setEmbeddedTracks(tracks)
+        env.player.setEmbeddedCue("内嵌台词")
+        val before = requireNotNull(env.vm.state.value.player)
+        assertEquals(2, before.embeddedTracks.size)
+        assertNull(before.selectedEmbeddedTrackId)
+        assertFalse(before.embeddedActive)
+        assertNull(before.embeddedCue)
+
+        env.vm.selectEmbeddedTrack("embedded-0-1")
+        val active = requireNotNull(env.vm.state.value.player)
+        assertEquals("embedded-0-1", active.selectedEmbeddedTrackId)
+        assertTrue(active.embeddedActive)
+        assertTrue(active.hasVisibleSubtitle)
+        assertFalse(active.subtitle.visible)
+        assertEquals("内嵌台词", active.embeddedCue)
+        assertTrue(env.player.calls.contains("selectEmbedded:embedded-0-1"))
+
+        // 未选中内嵌轨时内核回调的字幕文本不应透出
+        env.vm.selectEmbeddedTrack(null)
+        val off = requireNotNull(env.vm.state.value.player)
+        assertNull(off.selectedEmbeddedTrackId)
+        assertNull(off.embeddedCue)
+        assertTrue(off.subtitle.visible)
+        assertTrue(env.player.calls.contains("selectEmbedded:null"))
+    }
+
+    @Test
+    fun embeddedTrackSelectionIgnoresUnknownIdAndResetsOnVideoSwitch() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.setEmbeddedTracks(
+            listOf(EmbeddedTextTrack(id = "embedded-0-0", label = "中文", language = "zh")),
+        )
+
+        env.vm.selectEmbeddedTrack("embedded-9-9")
+        assertNull(env.vm.state.value.player?.selectedEmbeddedTrackId)
+
+        env.vm.selectEmbeddedTrack("embedded-0-0")
+        assertEquals("embedded-0-0", env.vm.state.value.player?.selectedEmbeddedTrackId)
+        env.player.setEmbeddedCue("第一段")
+        assertEquals("第一段", env.vm.state.value.player?.embeddedCue)
+
+        env.vm.selectQueueItem(0)
+        val next = requireNotNull(env.vm.state.value.player)
+        assertEquals(2L, next.currentVideo?.id)
+        assertNull(next.selectedEmbeddedTrackId)
+        assertNull(next.embeddedCue)
+    }
+
+    @Test
+    fun selectingExternalSubtitleClosesEmbeddedAndToggleOffResumesExternal() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(
+            1L to listOf(
+                SubtitleFile("视频1.srt", "Movies/", "content://sub/1"),
+                SubtitleFile("视频1.vtt", "Movies/", "content://sub/2"),
+            ),
+        )
+        env.repo.subtitleTexts = mapOf(
+            "content://sub/1" to srtText,
+            "content://sub/2" to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nVTT 字幕",
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.setEmbeddedTracks(
+            listOf(EmbeddedTextTrack(id = "embedded-0-0", label = "中文", language = "zh")),
+            cue = "内嵌台词",
+        )
+        env.vm.selectEmbeddedTrack("embedded-0-0")
+        assertEquals("embedded-0-0", env.vm.state.value.player?.selectedEmbeddedTrackId)
+
+        env.vm.selectSubtitleTrack("content://sub/2")
+        val external = requireNotNull(env.vm.state.value.player)
+        assertNull(external.selectedEmbeddedTrackId)
+        assertNull(external.embeddedCue)
+        assertEquals("视频1.vtt", external.subtitle.fileName)
+        assertTrue(external.subtitle.visible)
+        assertTrue(env.player.calls.contains("selectEmbedded:null"))
+
+        // 选中内嵌后再点 toggle：关闭内嵌并恢复外挂显示
+        env.vm.selectEmbeddedTrack("embedded-0-0")
+        assertFalse(env.vm.state.value.player!!.subtitle.visible)
+        env.vm.toggleSubtitle()
+        val resumed = requireNotNull(env.vm.state.value.player)
+        assertNull(resumed.selectedEmbeddedTrackId)
+        assertTrue(resumed.subtitle.visible)
+    }
+
+    @Test
+    fun clearSubtitleAlsoClosesEmbeddedTrack() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.setEmbeddedTracks(
+            listOf(EmbeddedTextTrack(id = "embedded-0-0", label = "中文", language = "zh")),
+            cue = "内嵌台词",
+        )
+        env.vm.selectEmbeddedTrack("embedded-0-0")
+        env.vm.clearSubtitle()
+        val cleared = requireNotNull(env.vm.state.value.player)
+        assertNull(cleared.selectedEmbeddedTrackId)
+        assertNull(cleared.embeddedCue)
+        assertEquals(SubtitleState(), cleared.subtitle)
+        assertEquals(true, env.player.calls.contains("selectEmbedded:null"))
     }
 
     // ---------- 画面比例 ----------
@@ -1567,4 +1844,6 @@ class VideoViewModelTest {
         env.vm.openPlayer(env.vm.state.value.libraryQueue, 2L)
         assertEquals(20_000L, env.vm.state.value.player?.resumeFromMs)
     }
+
 }
+

@@ -114,6 +114,7 @@ import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
 import com.zenkit.video.domain.subtitle.SubtitleTrack
+import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.VideoSurfaceHost
 import com.zenkit.video.ui.components.LoadingBlock
@@ -341,10 +342,15 @@ fun PlayerScreen(
         controlsVisible = false
     }
 
-    // 当前字幕条目（按时间偏移换算）
+    // 当前字幕文本：选中内嵌轨时显示内核回调的内嵌字幕，否则按时间偏移查外挂字幕
     val subtitle = route.subtitle
     val track = remember(subtitle.cues) { SubtitleTrack(subtitle.cues) }
-    val cue = if (subtitle.hasTrack && subtitle.visible) track.cueAt(positionMs, subtitle.offsetMs) else null
+    val externalCue = if (!route.embeddedActive && subtitle.hasTrack && subtitle.visible) {
+        track.cueAt(positionMs, subtitle.offsetMs)
+    } else {
+        null
+    }
+    val subtitleText = if (route.embeddedActive) route.embeddedCue else externalCue?.text
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         // 1. 画面：原始 / 裁剪 / 铺满由 ExoPlayer 的缩放模式处理
@@ -577,7 +583,7 @@ fun PlayerScreen(
         }
 
         // 4. 字幕叠加层
-        if (cue != null && error == null) {
+        if (subtitleText != null && error == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -586,7 +592,7 @@ fun PlayerScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = cue.text,
+                    text = subtitleText,
                     color = Color.White,
                     fontSize = route.subtitleFontScale.scaled(if (inPip) 13f else 16f).sp,
                     lineHeight = route.subtitleFontScale.scaled(if (inPip) 18f else 23f).sp,
@@ -827,12 +833,12 @@ fun PlayerScreen(
                     )
                     GlassChip(
                         text = when {
-                            !subtitle.hasTrack -> "字幕"
-                            subtitle.visible -> "字幕 开"
+                            !route.hasAnySubtitle -> "字幕"
+                            route.hasVisibleSubtitle -> "字幕 开"
                             else -> "字幕 关"
                         },
                         icon = VideoIcons.Caption,
-                        active = subtitle.hasTrack && subtitle.visible,
+                        active = route.hasVisibleSubtitle,
                         onClick = { sheet = PlayerSheet.SUBTITLE },
                     )
                     GlassChip(
@@ -980,7 +986,11 @@ fun PlayerScreen(
                     PlayerSheet.SUBTITLE -> SubtitleSheet(
                         subtitle = subtitle,
                         fontScale = route.subtitleFontScale,
+                        embeddedTracks = route.embeddedTracks,
+                        selectedEmbeddedTrackId = route.selectedEmbeddedTrackId,
                         onSelectFontScale = viewModel::setSubtitleScale,
+                        onSelectTrack = viewModel::selectSubtitleTrack,
+                        onSelectEmbeddedTrack = viewModel::selectEmbeddedTrack,
                         onToggle = viewModel::toggleSubtitle,
                         onClear = viewModel::clearSubtitle,
                         onPick = launchSubtitlePicker,
@@ -1541,7 +1551,11 @@ private fun QueueSheet(
 private fun SubtitleSheet(
     subtitle: SubtitleState,
     fontScale: SubtitleFontScale,
+    embeddedTracks: List<EmbeddedTextTrack>,
+    selectedEmbeddedTrackId: String?,
     onSelectFontScale: (SubtitleFontScale) -> Unit,
+    onSelectTrack: (String) -> Unit,
+    onSelectEmbeddedTrack: (String?) -> Unit,
     onToggle: () -> Unit,
     onClear: () -> Unit,
     onPick: () -> Unit,
@@ -1555,6 +1569,7 @@ private fun SubtitleSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
     ) {
@@ -1604,6 +1619,14 @@ private fun SubtitleSheet(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
+                if (subtitle.canSwitch) {
+                    SubtitleTrackList(
+                        tracks = subtitle.tracks,
+                        selectedId = subtitle.selectedTrack?.id,
+                        onSelect = onSelectTrack,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 SubtitleOffsetControl(
                     offsetMs = subtitle.offsetMs,
                     onShift = onOffsetShift,
@@ -1686,6 +1709,14 @@ private fun SubtitleSheet(
                 }
             }
         }
+        if (embeddedTracks.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            EmbeddedTrackSection(
+                tracks = embeddedTracks,
+                selectedId = selectedEmbeddedTrackId,
+                onSelect = onSelectEmbeddedTrack,
+            )
+        }
         Spacer(Modifier.height(14.dp))
         val pickInteraction = remember { MutableInteractionSource() }
         Box(
@@ -1715,10 +1746,184 @@ private fun SubtitleSheet(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (subtitle.hasTrack) "更换字幕文件" else "选择字幕文件（SRT / VTT / ASS）",
+                text = if (subtitle.hasTrack) "添加字幕文件（SRT / VTT / ASS）" else "选择字幕文件（SRT / VTT / ASS）",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = palette.onAccent,
             )
+        }
+    }
+}
+
+/** 内嵌字幕轨列表：来自视频容器，选择后替代外挂字幕显示。 */
+@Composable
+private fun EmbeddedTrackSection(
+    tracks: List<EmbeddedTextTrack>,
+    selectedId: String?,
+    onSelect: (String?) -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(VideoShapes.Inset)
+            .background(palette.surface)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = "内嵌字幕轨（${tracks.size}）",
+            style = MaterialTheme.typography.titleSmall,
+            color = palette.text,
+        )
+        Spacer(Modifier.height(2.dp))
+        val selectedLabel = tracks.firstOrNull { it.id == selectedId }?.label
+        Text(
+            text = if (selectedLabel != null) {
+                "当前：$selectedLabel（由视频文件自带）"
+            } else {
+                "视频文件自带字幕，选择后替代外挂字幕显示"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.muted,
+        )
+        Spacer(Modifier.height(6.dp))
+        tracks.forEach { track ->
+            val selected = track.id == selectedId
+            val interaction = remember(track.id) { MutableInteractionSource() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressBounce(interaction, pressedScale = 0.98f)
+                    .clip(VideoShapes.Inset)
+                    .background(if (selected) palette.surfaceAlt else Color.Transparent)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
+                        enabled = !selected,
+                        role = Role.Button,
+                        onClick = {
+                            haptics.tick()
+                            onSelect(track.id)
+                        },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) palette.accent else palette.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = if (track.language != null) "${track.language} · 内嵌" else "内嵌"
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.muted,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = if (selected) "当前" else "切换",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) palette.accent else palette.muted,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+        }
+        if (selectedId != null) {
+            Spacer(Modifier.height(2.dp))
+            val offInteraction = remember { MutableInteractionSource() }
+            Text(
+                text = "关闭内嵌字幕",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent,
+                modifier = Modifier
+                    .pressBounce(offInteraction, pressedScale = 0.96f)
+                    .clip(VideoShapes.Pill)
+                    .clickable(
+                        interactionSource = offInteraction,
+                        indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
+                        role = Role.Button,
+                        onClick = {
+                            haptics.tick()
+                            onSelect(null)
+                        },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/** 外挂字幕轨列表：展示当前视频已加载的多条字幕，点按切换当前显示轨。 */
+@Composable
+private fun SubtitleTrackList(
+    tracks: List<SubtitleTrackInfo>,
+    selectedId: String?,
+    onSelect: (String) -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(VideoShapes.Inset)
+            .background(palette.surface)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = "外挂字幕轨（${tracks.size}）",
+            style = MaterialTheme.typography.titleSmall,
+            color = palette.text,
+        )
+        Spacer(Modifier.height(6.dp))
+        tracks.forEach { track ->
+            val selected = track.id == selectedId
+            val interaction = remember(track.id) { MutableInteractionSource() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressBounce(interaction, pressedScale = 0.98f)
+                    .clip(VideoShapes.Inset)
+                    .background(if (selected) palette.surfaceAlt else Color.Transparent)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
+                        enabled = !selected,
+                        role = Role.Button,
+                        onClick = {
+                            haptics.tick()
+                            onSelect(track.id)
+                        },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.fileName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) palette.accent else palette.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${track.cues.size} 条字幕 · " + if (track.autoDetected) "自动匹配" else "手动选择",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.muted,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = if (selected) "当前" else "切换",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) palette.accent else palette.muted,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
         }
     }
 }

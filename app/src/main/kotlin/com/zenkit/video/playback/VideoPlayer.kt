@@ -8,6 +8,14 @@ import com.zenkit.video.domain.playback.RepeatMode
 /** 播放阶段。 */
 enum class PlaybackPhase { IDLE, BUFFERING, READY, ENDED }
 
+/** 视频容器内嵌字幕轨的描述。 */
+data class EmbeddedTextTrack(
+    val id: String,
+    val label: String,
+    val language: String? = null,
+    val selected: Boolean = false,
+)
+
 /**
  * 播放内核对外暴露的不可变快照，界面与 ViewModel 只读它来渲染。
  * 下标、时长、宽高比、错误信息都在这里，避免界面直接接触 ExoPlayer 类型。
@@ -22,6 +30,10 @@ data class PlayerSnapshot(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val videoAspect: Float = VideoItem.DEFAULT_ASPECT,
     val error: String? = null,
+    /** 当前视频的内嵌字幕轨列表（容器内封字幕）。 */
+    val embeddedTracks: List<EmbeddedTextTrack> = emptyList(),
+    /** 当前时刻内嵌字幕显示的文本（未选中或本时刻无字幕时为 null）。 */
+    val embeddedCue: String? = null,
 ) {
     val currentVideo: VideoItem? get() = queue.getOrNull(index)
     val hasQueue: Boolean get() = currentVideo != null
@@ -56,6 +68,10 @@ interface VideoPlayer {
     fun previous()
     fun setSpeed(speed: Float)
     fun setRepeatMode(mode: RepeatMode)
+
+    /** 选择内嵌字幕轨（传 null 关闭内嵌字幕）；默认实现忽略，便于测试替身使用。 */
+    fun selectEmbeddedTrack(trackId: String?) {}
+
     fun currentPositionMs(): Long
     fun release()
 }

@@ -13,6 +13,7 @@ import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleCue
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
+import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 
 /** 视频库页签。 */
@@ -28,17 +29,30 @@ data class FolderRoute(val folderKey: Long, val name: String)
 /** 最近播放列表的一项：视频 + 对应的播放记录。 */
 data class RecentItem(val video: VideoItem, val entry: HistoryEntry)
 
-/** 当前视频的字幕状态（外挂 SRT / WebVTT / ASS）。 */
+/** 一条可切换的外挂字幕轨（自动匹配或手动选择）。 */
+data class SubtitleTrackInfo(
+    val id: String,
+    val fileName: String,
+    val cues: List<SubtitleCue>,
+    val autoDetected: Boolean,
+)
+
+/** 当前视频的字幕状态（外挂 SRT / WebVTT / ASS，可同时持有多条轨道并切换）。 */
 data class SubtitleState(
-    val cues: List<SubtitleCue> = emptyList(),
+    val tracks: List<SubtitleTrackInfo> = emptyList(),
+    val selectedId: String? = null,
     val visible: Boolean = true,
-    val fileName: String? = null,
-    val autoDetected: Boolean = false,
     val loading: Boolean = false,
     /** 字幕时间偏移（毫秒）：正值延后、负值提前，由 [com.zenkit.video.domain.subtitle.SubtitleOffset] 约束。 */
     val offsetMs: Long = 0L,
 ) {
-    val hasTrack: Boolean get() = cues.isNotEmpty()
+    val selectedTrack: SubtitleTrackInfo?
+        get() = tracks.firstOrNull { it.id == selectedId } ?: tracks.firstOrNull()
+    val cues: List<SubtitleCue> get() = selectedTrack?.cues.orEmpty()
+    val fileName: String? get() = selectedTrack?.fileName
+    val autoDetected: Boolean get() = selectedTrack?.autoDetected ?: false
+    val hasTrack: Boolean get() = tracks.isNotEmpty()
+    val canSwitch: Boolean get() = tracks.size > 1
 }
 
 /** 播放器界面路由：镜像播放内核快照，外加续播提示与字幕等界面态。 */
@@ -57,10 +71,22 @@ data class PlayerRoute(
     val scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
     /** 字幕叠加层字号档位（小 / 标准 / 大），跨视频保留。 */
     val subtitleFontScale: SubtitleFontScale = SubtitleFontScale.DEFAULT,
+    /** 当前视频的内嵌字幕轨列表（来自播放内核快照）。 */
+    val embeddedTracks: List<EmbeddedTextTrack> = emptyList(),
+    /** 当前选中的内嵌字幕轨 id；null 表示未选择内嵌字幕（显示外挂字幕或关闭）。 */
+    val selectedEmbeddedTrackId: String? = null,
+    /** 当前时刻内嵌字幕文本；仅在选中内嵌轨时有值。 */
+    val embeddedCue: String? = null,
 ) {
     val currentVideo: VideoItem? get() = queue.getOrNull(index)
     val hasQueue: Boolean get() = currentVideo != null
     val hasMultiple: Boolean get() = queue.size > 1
+    val selectedEmbeddedTrack: EmbeddedTextTrack?
+        get() = embeddedTracks.firstOrNull { it.id == selectedEmbeddedTrackId }
+    val embeddedActive: Boolean get() = selectedEmbeddedTrackId != null
+    val externalSubtitleActive: Boolean get() = !embeddedActive && subtitle.hasTrack && subtitle.visible
+    val hasVisibleSubtitle: Boolean get() = embeddedActive || externalSubtitleActive
+    val hasAnySubtitle: Boolean get() = embeddedActive || subtitle.hasTrack
 }
 
 /** 视频库的完整界面状态。 */
