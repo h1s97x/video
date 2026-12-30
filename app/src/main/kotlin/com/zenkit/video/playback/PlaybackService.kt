@@ -15,11 +15,14 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.view.KeyEvent
 import com.zenkit.video.MainActivity
 import com.zenkit.video.R
 import com.zenkit.video.VideoApplication
 import com.zenkit.video.domain.VideoFormatter
 import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.playback.MediaButtonCommand
+import com.zenkit.video.domain.playback.MediaButtonPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -294,6 +297,27 @@ class PlaybackService : Service() {
 
         override fun onStop() {
             player.stop()
+        }
+
+        /**
+         * 有线耳机 / 蓝牙 / 车载等媒体按键：自己按 [MediaButtonPolicy] 映射，保证线控单击就是播放 / 暂停切换，
+         * 并吞掉抬起与长按重复事件，避免平台默认行为再触发一次；不认识的键码交回平台。
+         */
+        @Suppress("DEPRECATION")
+        override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+            val event = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT) as? KeyEvent
+                ?: return super.onMediaButtonEvent(mediaButtonIntent)
+            if (!MediaButtonPolicy.handlesKey(event.keyCode)) return super.onMediaButtonEvent(mediaButtonIntent)
+            val command = MediaButtonPolicy.commandFor(event.keyCode, event.action, event.repeatCount) ?: return true
+            when (command) {
+                MediaButtonCommand.PLAY -> player.play()
+                MediaButtonCommand.PAUSE -> player.pause()
+                MediaButtonCommand.TOGGLE -> player.togglePlayPause()
+                MediaButtonCommand.NEXT -> player.next()
+                MediaButtonCommand.PREVIOUS -> player.previous()
+                MediaButtonCommand.STOP -> player.stop()
+            }
+            return true
         }
     }
 
