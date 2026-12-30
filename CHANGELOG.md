@@ -6,6 +6,8 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-31
+
 ### Added
 
 - ASS / SSA 字幕基础样式渲染：新增纯 Kotlin `SubtitleAlignment`（9 种对齐，支持 ASS 数字键盘 1–9 与旧版 SSA 对齐值映射）；`SubtitleCue` 增加 `alignment` / `bold` / `italic` 字段（默认底部居中、不加粗、不斜体）；`AssParser` 解析 `[V4+ Styles]` / `[V4 Styles]` 样式表并按 `Style` 列继承 `Alignment` / `Bold` / `Italic`，识别行内 `\an` / `\b` / `\i` / `\r` 覆盖标签（以最后一次出现的为准，其余标签只剥离）；`SrtParser` 识别 `{\anN}` 与 `<b>` / `<i>`，`VttParser` 识别 `<b>` / `<i>`；`PlayerScreen` 字幕叠加层按整条字幕的对齐 / 粗体 / 斜体调整位置、盒对齐、字重与斜体（内嵌字幕保持底部居中）；不解析行内逐段样式、颜色、位置、特效与绘图命令；新增 `SubtitleAlignmentTest`（3 个）并补充 `AssParserTest` / `SrtParserTest` / `VttParserTest`，共新增 9 个用例。
