@@ -680,6 +680,48 @@ class VideoViewModelTest {
     // ---------- 播放命令 ----------
 
     @Test
+    fun stepFramePausesThenStepsForwardAndBackward() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 5_000L
+
+        env.vm.stepFrame(forward = true)
+        assertTrue(env.player.calls.contains("pause"))
+        assertFalse(env.vm.state.value.player?.isPlaying ?: true)
+        assertEquals(5_033L, env.player.positionMs)
+        assertTrue(env.player.calls.contains("seekTo:5033"))
+
+        env.vm.stepFrame(forward = false)
+        assertEquals(5_000L, env.player.positionMs)
+        assertEquals(1, env.player.calls.count { it == "pause" })
+    }
+
+    @Test
+    fun stepFrameClampsAtStartAndIgnoresErrorsAndClosedPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 10L
+
+        env.vm.stepFrame(forward = false)
+        assertEquals(0L, env.player.positionMs)
+        assertTrue(env.player.calls.contains("seekTo:0"))
+
+        env.player.fail("坏了")
+        env.player.calls.clear()
+        env.vm.stepFrame(forward = true)
+        assertTrue(env.player.calls.isEmpty())
+
+        val idle = newEnv()
+        idle.vm.stepFrame(forward = true)
+        idle.vm.stepFrame(forward = false)
+        assertTrue(idle.player.calls.isEmpty())
+    }
+
+    @Test
     fun nextPreviousAndSeekDelegateToPlayer() {
         val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
         env.vm.refresh()

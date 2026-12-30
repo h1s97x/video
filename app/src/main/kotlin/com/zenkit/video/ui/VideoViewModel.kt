@@ -15,6 +15,7 @@ import com.zenkit.video.domain.VideoSorter
 import com.zenkit.video.domain.VideoTimeline
 import com.zenkit.video.domain.VideoTitles
 import com.zenkit.video.domain.gesture.GestureMath
+import com.zenkit.video.domain.playback.FrameStepPolicy
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
@@ -563,6 +564,19 @@ class VideoViewModel(
     fun seekBy(deltaMs: Long) {
         if (_state.value.player == null) return
         player.seekBy(deltaMs)
+    }
+
+    /** 逐帧微调：播放中先暂停，再前进 / 后退约一帧并同步历史进度；没有视频或出错时忽略。 */
+    fun stepFrame(forward: Boolean) {
+        val route = _state.value.player ?: return
+        if (!route.hasQueue || route.error != null) return
+        if (route.isPlaying) player.pause()
+        val current = player.currentPositionMs()
+        val target = FrameStepPolicy.stepMs(current, forward, route.durationMs)
+        if (target == current) return
+        if (route.phase == PlaybackPhase.ENDED) finishedRecordedForId = -1L
+        player.seekTo(target)
+        onPositionTick(target)
     }
 
     /** 从头重播当前视频，并收起续播提示。 */

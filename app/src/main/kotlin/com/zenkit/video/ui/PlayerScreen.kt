@@ -985,6 +985,24 @@ fun PlayerScreen(
                         onClick = { sheet = PlayerSheet.SPEED },
                     )
                     GlassChip(
+                        text = "上一帧",
+                        icon = null,
+                        active = false,
+                        onClick = {
+                            viewModel.stepFrame(forward = false)
+                            hud = PlayerHud(null, "上一帧", null)
+                        },
+                    )
+                    GlassChip(
+                        text = "下一帧",
+                        icon = null,
+                        active = false,
+                        onClick = {
+                            viewModel.stepFrame(forward = true)
+                            hud = PlayerHud(null, "下一帧", null)
+                        },
+                    )
+                    GlassChip(
                         text = "画面 ${route.scaleMode.label}",
                         icon = null,
                         active = route.scaleMode != VideoScaleMode.DEFAULT,
