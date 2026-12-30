@@ -6,6 +6,12 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- ASS / SSA 字幕基础样式渲染：新增纯 Kotlin `SubtitleAlignment`（9 种对齐，支持 ASS 数字键盘 1–9 与旧版 SSA 对齐值映射）；`SubtitleCue` 增加 `alignment` / `bold` / `italic` 字段（默认底部居中、不加粗、不斜体）；`AssParser` 解析 `[V4+ Styles]` / `[V4 Styles]` 样式表并按 `Style` 列继承 `Alignment` / `Bold` / `Italic`，识别行内 `\an` / `\b` / `\i` / `\r` 覆盖标签（以最后一次出现的为准，其余标签只剥离）；`SrtParser` 识别 `{\anN}` 与 `<b>` / `<i>`，`VttParser` 识别 `<b>` / `<i>`；`PlayerScreen` 字幕叠加层按整条字幕的对齐 / 粗体 / 斜体调整位置、盒对齐、字重与斜体（内嵌字幕保持底部居中）；不解析行内逐段样式、颜色、位置、特效与绘图命令；新增 `SubtitleAlignmentTest`（3 个）并补充 `AssParserTest` / `SrtParserTest` / `VttParserTest`，共新增 9 个用例。
+- 进度条拖动预览：新增纯 Kotlin `SeekPreviewPolicy`（拖动分数换算目标时间、按 1 秒量化取帧时间、帧缓存 key、预览气泡水平定位夹紧）与 `VideoFrameLoader`（`MediaMetadataRetriever` 取帧，API 27+ 用 `getScaledFrameAtTime` 按目标宽度缩放并考虑旋转，旧版本取帧后等比缩小，内存 `LruCache` 按字节计费、预算取堆上限 1/16 且不低于 2MB，不落盘）；`AppContainer` / `MainActivity` / `VideoApp` 注入 `frameLoader`；`PlayerScreen` 拖动进度条时在滑块上方显示预览气泡（缩略帧 + 目标时间），取帧防抖 120ms、缓存命中直接显示，取帧失败或尚未返回时只显示时间；新增 `SeekPreviewPolicyTest`（6 个）。
+- 逐帧步进：新增纯 Kotlin `FrameStepPolicy`（默认步长 33ms，夹紧到 0–时长）；`VideoViewModel` 新增 `stepFrame(forward)`（播放中先暂停再步进并同步历史进度，播放结束阶段重置看完标记，无视频 / 队列为空 / 出错时忽略）；`PlayerScreen` 底部胶囊行新增「上一帧」「下一帧」胶囊并显示 HUD 提示；新增 `FrameStepPolicyTest`（3 个）与 2 个 `VideoViewModel` 单测。
+
 ## [0.0.2] - 2026-12-30
 
 ### Added
