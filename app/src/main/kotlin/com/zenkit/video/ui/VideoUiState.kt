@@ -6,6 +6,7 @@ import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoSearch
 import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.VideoSorter
+import com.zenkit.video.domain.playback.AbLoopState
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
@@ -99,6 +100,8 @@ data class PlayerRoute(
     val selectedEmbeddedTrackId: String? = null,
     /** 当前时刻内嵌字幕文本；仅在选中内嵌轨时有值。 */
     val embeddedCue: String? = null,
+    /** A-B 片段循环状态（当前视频有效；切换视频或退出播放器后清空）。 */
+    val abLoop: AbLoopState = AbLoopState.NONE,
 ) {
     val currentVideo: VideoItem? get() = queue.getOrNull(index)
     val hasQueue: Boolean get() = currentVideo != null

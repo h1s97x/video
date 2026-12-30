@@ -158,7 +158,7 @@ private val SeekPreviewBubbleWidth = 132.dp
  * - 黑底 + 按视频宽高比自适应的 SurfaceView，控制层全部自绘（无 media3-ui）
  * - 手势：单击显隐控制、双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停、长按 2 倍速；
  *   横滑调进度、左半屏竖滑调亮度、右半屏竖滑调音量
- * - 底部控制：进度条、倍速、画面比例、循环模式、字幕、播放队列；字幕外挂 SRT 叠加显示，可调时间偏移
+ * - 底部控制：进度条、倍速、画面比例、循环模式、A-B 循环、字幕、播放队列；字幕外挂 SRT 叠加显示，可调时间偏移
  * - 进入播放器隐藏系统栏并保持常亮，退出时恢复亮度、系统栏与竖屏方向
  * - 画中画（inPip）：隐藏控制层、手势与提示，只保留画面与字幕；退出小窗恢复控制层
  */
@@ -1017,6 +1017,34 @@ fun PlayerScreen(
                         icon = if (route.repeatMode == RepeatMode.ONE) VideoIcons.RepeatOne else VideoIcons.RepeatAll,
                         active = route.repeatMode != RepeatMode.OFF,
                         onClick = viewModel::cycleRepeat,
+                    )
+                    GlassChip(
+                        text = when {
+                            route.abLoop.isActive -> "A-B 循环中"
+                            route.abLoop.hasA -> "A-B 设 B 点"
+                            else -> "A-B"
+                        },
+                        icon = null,
+                        active = route.abLoop.hasA,
+                        onClick = {
+                            val mark = viewModel.toggleAbLoop()
+                            if (mark != null) {
+                                val a = mark.state.aMs
+                                val b = mark.state.bMs
+                                hud = PlayerHud(
+                                    icon = null,
+                                    label = when {
+                                        mark.rejected -> "B 点需晚于 A 点至少 1 秒"
+                                        mark.state.isActive && a != null && b != null ->
+                                            "A-B 循环 ${VideoFormatter.formatDuration(a)} – ${VideoFormatter.formatDuration(b)}"
+                                        mark.state.hasA && a != null ->
+                                            "已设 A 点 ${VideoFormatter.formatDuration(a)}，再点设 B 点"
+                                        else -> "已取消 A-B 循环"
+                                    },
+                                    fraction = null,
+                                )
+                            }
+                        },
                     )
                     GlassChip(
                         text = when {

@@ -16,6 +16,9 @@ import com.zenkit.video.domain.VideoSorter
 import com.zenkit.video.domain.VideoTimeline
 import com.zenkit.video.domain.VideoTitles
 import com.zenkit.video.domain.gesture.GestureMath
+import com.zenkit.video.domain.playback.AbLoopMark
+import com.zenkit.video.domain.playback.AbLoopPolicy
+import com.zenkit.video.domain.playback.AbLoopState
 import com.zenkit.video.domain.playback.FrameStepPolicy
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
@@ -741,6 +744,24 @@ class VideoViewModel(
         }
     }
 
+    /**
+     * A-B 片段循环：未设点时为当前位置设 A 点，已有 A 点时设 B 点（需晚于 A 点至少 1 秒），
+     * A、B 都已设好时再点取消。没有视频或出错时忽略并返回 null。
+     */
+    fun toggleAbLoop(): AbLoopMark? {
+        val route = _state.value.player ?: return null
+        if (!route.hasQueue || route.error != null) return null
+        val pos = player.currentPositionMs().coerceAtLeast(0L)
+        val result = AbLoopPolicy.mark(route.abLoop, pos, route.durationMs)
+        if (!result.rejected) {
+            _state.update { s ->
+                val current = s.player ?: return@update s
+                s.copy(player = current.copy(abLoop = result.state))
+            }
+        }
+        return result
+    }
+
     /** 设置倍速：吸附到最近档位，应用到当前播放并持久化（下一次打开视频沿用）。 */
     fun setSpeed(speed: Float) {
         val sanitized = PlaybackSpeed.sanitize(speed)
@@ -1068,12 +1089,17 @@ class VideoViewModel(
         }
     }
 
-    /** 播放器每秒（或每次刷新位置）调用：节流写入播放历史，便于中断后续播。 */
+    /** 播放器每秒（或每次刷新位置）调用：处理 A-B 循环跳转并节流写入播放历史，便于中断后续播。 */
     fun onPositionTick(positionMs: Long) {
         val route = _state.value.player ?: return
         val video = route.currentVideo ?: return
         if (route.error != null || route.phase == PlaybackPhase.IDLE || route.phase == PlaybackPhase.ENDED) return
         val pos = positionMs.coerceAtLeast(0L)
+        val loopTarget = AbLoopPolicy.loopTarget(route.abLoop, pos)
+        if (loopTarget != null) {
+            player.seekTo(loopTarget)
+            return
+        }
         if (pos <= 0L) return
         val sameVideo = lastPersistedId == video.id
         if (sameVideo && abs(pos - lastPersistedPos) < PERSIST_STEP_MS) return
@@ -1220,6 +1246,7 @@ class VideoViewModel(
             embeddedTracks = snapshot.embeddedTracks,
             selectedEmbeddedTrackId = embeddedTrackId,
             embeddedCue = if (embeddedTrackId != null) snapshot.embeddedCue else null,
+            abLoop = if (isNewVideo) AbLoopState.NONE else prev?.abLoop ?: AbLoopState.NONE,
         )
         _state.update { it.copy(player = route) }
 

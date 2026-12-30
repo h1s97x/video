@@ -7,6 +7,7 @@ import com.zenkit.video.domain.VideoPreferences
 import com.zenkit.video.domain.VideoRename
 import com.zenkit.video.domain.VideoRepository
 import com.zenkit.video.domain.VideoSort
+import com.zenkit.video.domain.playback.AbLoopState
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackQueue
 import com.zenkit.video.domain.playback.PlaybackSpeed
@@ -761,6 +762,106 @@ class VideoViewModelTest {
         assertEquals(0f, env.vm.state.value.player?.frameRate)
         env.vm.stepFrame(forward = true)
         assertEquals(5_033L, env.player.positionMs)
+    }
+
+    // ---------- A-B 片段循环 ----------
+
+    @Test
+    fun toggleAbLoopMarksAThenBThenClears() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 5_000L
+
+        val first = env.vm.toggleAbLoop()
+        assertNotNull(first)
+        assertFalse(first.rejected)
+        assertEquals(AbLoopState(aMs = 5_000L), env.vm.state.value.player?.abLoop)
+        assertTrue(env.vm.state.value.player?.abLoop?.hasA ?: false)
+
+        env.player.positionMs = 12_000L
+        val second = env.vm.toggleAbLoop()
+        assertNotNull(second)
+        assertFalse(second.rejected)
+        assertEquals(AbLoopState(aMs = 5_000L, bMs = 12_000L), env.vm.state.value.player?.abLoop)
+        assertTrue(env.vm.state.value.player?.abLoop?.isActive ?: false)
+
+        val third = env.vm.toggleAbLoop()
+        assertNotNull(third)
+        assertFalse(third.rejected)
+        assertEquals(AbLoopState.NONE, env.vm.state.value.player?.abLoop)
+    }
+
+    @Test
+    fun toggleAbLoopRejectsTooCloseBAndIgnoresMissingOrFailedPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 5_000L
+        env.vm.toggleAbLoop()
+
+        env.player.positionMs = 5_600L
+        val rejected = env.vm.toggleAbLoop()
+        assertNotNull(rejected)
+        assertTrue(rejected.rejected)
+        assertEquals(AbLoopState(aMs = 5_000L), env.vm.state.value.player?.abLoop)
+
+        env.player.fail("坏了")
+        assertNull(env.vm.toggleAbLoop())
+
+        val idle = newEnv()
+        assertNull(idle.vm.toggleAbLoop())
+    }
+
+    @Test
+    fun positionTickRewindsToAWhenReachingB() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.positionMs = 5_000L
+        env.vm.toggleAbLoop()
+        env.player.positionMs = 12_000L
+        env.vm.toggleAbLoop()
+        env.player.calls.clear()
+
+        env.vm.onPositionTick(11_999L)
+        assertTrue(env.player.calls.none { it.startsWith("seekTo") })
+
+        env.vm.onPositionTick(12_000L)
+        assertEquals("seekTo:5000", env.player.calls.last())
+
+        // 一次刷新间隔内越过 B 点较多时同样跳回 A 点
+        env.vm.onPositionTick(13_500L)
+        assertEquals("seekTo:5000", env.player.calls.last())
+    }
+
+    @Test
+    fun abLoopResetsWhenVideoChangesOrPlayerCloses() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2), sampleVideo(3)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady()
+        env.player.positionMs = 5_000L
+        env.vm.toggleAbLoop()
+        env.player.positionMs = 12_000L
+        env.vm.toggleAbLoop()
+        assertTrue(env.vm.state.value.player?.abLoop?.isActive ?: false)
+
+        // 自动连播切到下一个视频：A-B 状态清空
+        env.player.autoAdvanceTo(0)
+        assertEquals(AbLoopState.NONE, env.vm.state.value.player?.abLoop)
+
+        // 关闭播放器后重新打开：同样从零开始
+        env.player.becomeReady()
+        env.player.positionMs = 5_000L
+        env.vm.toggleAbLoop()
+        env.vm.closePlayer()
+        assertNull(env.vm.state.value.player)
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals(AbLoopState.NONE, env.vm.state.value.player?.abLoop)
     }
 
     @Test
