@@ -2,6 +2,7 @@ package com.zenkit.video.domain.subtitle
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -43,6 +44,34 @@ class SrtParserTest {
         val srt = "1\n00:00:01,000 --> 00:00:02,000\n<i>斜体</i>{\\an8}顶部 <font color=\"red\">红</font>"
         val cue = SrtParser.parse(srt).single()
         assertEquals(listOf("斜体顶部 红"), cue.lines)
+    }
+
+    @Test
+    fun detectsAlignmentAndBasicStyles() {
+        val srt = listOf(
+            "1",
+            "00:00:01,000 --> 00:00:02,000",
+            "{\\an8}顶部<b>加粗</b>",
+            "",
+            "2",
+            "00:00:03,000 --> 00:00:04,000",
+            "<i>斜体</i>{\\an1}左下",
+            "",
+            "3",
+            "00:00:05,000 --> 00:00:06,000",
+            "普通",
+        ).joinToString("\n")
+        val cues = SrtParser.parse(srt)
+        assertEquals(3, cues.size)
+        assertEquals(SubtitleAlignment.TOP_CENTER, cues[0].alignment)
+        assertTrue(cues[0].bold)
+        assertFalse(cues[0].italic)
+        assertEquals("顶部加粗", cues[0].text)
+        assertEquals(SubtitleAlignment.BOTTOM_LEFT, cues[1].alignment)
+        assertTrue(cues[1].italic)
+        assertFalse(cues[1].bold)
+        assertEquals(SubtitleAlignment.DEFAULT, cues[2].alignment)
+        assertFalse(cues[2].bold || cues[2].italic)
     }
 
     @Test

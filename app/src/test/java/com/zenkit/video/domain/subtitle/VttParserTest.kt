@@ -61,6 +61,31 @@ class VttParserTest {
         assertEquals(1_000L, cues[0].startMs)
         assertEquals(2_000L, cues[0].endMs)
         assertEquals("你好 & 世界 <3 !>", cues[0].text)
+        assertEquals(true, cues[0].bold)
+        assertEquals(false, cues[0].italic)
+    }
+
+    @Test
+    fun detectsBoldAndItalicTagsAsCueStyle() {
+        val vtt = """
+            WEBVTT
+
+            00:00:01.000 --> 00:00:02.000
+            <b>加粗</b>
+
+            00:00:03.000 --> 00:00:04.000
+            <i>斜体</i>
+
+            00:00:05.000 --> 00:00:06.000
+            普通
+        """.trimIndent()
+        val cues = VttParser.parse(vtt)
+        assertEquals(3, cues.size)
+        assertEquals(true, cues[0].bold)
+        assertEquals(false, cues[0].italic)
+        assertEquals(false, cues[1].bold)
+        assertEquals(true, cues[1].italic)
+        assertEquals(false, cues[2].bold || cues[2].italic)
     }
 
     @Test

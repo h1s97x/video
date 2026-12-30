@@ -2,6 +2,7 @@ package com.zenkit.video.domain.subtitle
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -150,5 +151,102 @@ class AssParserTest {
             "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}第一行<font color=\"red\">红</font>\\N第二行"
         val cue = AssParser.parse(ass).single()
         assertEquals("第一行红\n第二行", cue.text)
+        assertEquals(SubtitleAlignment.TOP_CENTER, cue.alignment)
+    }
+
+    @Test
+    fun inheritsBasicStylesFromV4PlusStyleTable() {
+        val ass = """
+            [Script Info]
+            ScriptType: v4.00+
+
+            [V4+ Styles]
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+            Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+            Style: TopNote,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,2,0,8,10,10,10,1
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,默认样式
+            Dialogue: 0,0:00:03.00,0:00:04.00,TopNote,,0,0,0,,顶部斜体
+            Dialogue: 0,0:00:05.00,0:00:06.00,Missing,,0,0,0,,未知样式
+        """.trimIndent()
+        val cues = AssParser.parse(ass)
+        assertEquals(3, cues.size)
+        assertEquals(SubtitleAlignment.BOTTOM_CENTER, cues[0].alignment)
+        assertTrue(cues[0].bold)
+        assertFalse(cues[0].italic)
+        assertEquals("默认样式", cues[0].text)
+        assertEquals(SubtitleAlignment.TOP_CENTER, cues[1].alignment)
+        assertFalse(cues[1].bold)
+        assertTrue(cues[1].italic)
+        assertEquals(SubtitleAlignment.DEFAULT, cues[2].alignment)
+        assertFalse(cues[2].bold || cues[2].italic)
+        assertEquals("未知样式", cues[2].text)
+    }
+
+    @Test
+    fun mapsLegacySsaStyleAlignment() {
+        val ssa = """
+            [V4 Styles]
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding
+            Style: Default,Arial,20,16777215,0,0,0,0,0,1,2,2,6,10,10,10,0,1
+
+            [Events]
+            Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: Marked=0,0:00:01.00,0:00:02.00,Default,NTP,0000,0000,0000,,旧版顶部
+        """.trimIndent()
+        val cue = AssParser.parse(ssa).single()
+        assertEquals(SubtitleAlignment.TOP_CENTER, cue.alignment)
+        assertFalse(cue.bold || cue.italic)
+    }
+
+    @Test
+    fun appliesInlineOverrideTagsWithLastOneWinning() {
+        val ass = """
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\an8\b1\i1}上中加粗斜体
+            Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an8}顶部{\an(2)\i0}回到底部
+            Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\bord2\blur1\be1\fs40\pos(1,2)\an(7)}只认对齐标签
+            Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,{\b700}粗体权重
+        """.trimIndent()
+        val cues = AssParser.parse(ass)
+        assertEquals(4, cues.size)
+        assertEquals(SubtitleAlignment.TOP_CENTER, cues[0].alignment)
+        assertTrue(cues[0].bold)
+        assertTrue(cues[0].italic)
+        assertEquals("上中加粗斜体", cues[0].text)
+        assertEquals(SubtitleAlignment.BOTTOM_CENTER, cues[1].alignment)
+        assertFalse(cues[1].italic)
+        assertEquals(SubtitleAlignment.TOP_LEFT, cues[2].alignment)
+        assertFalse(cues[2].bold || cues[2].italic)
+        assertTrue(cues[3].bold)
+        assertEquals("粗体权重", cues[3].text)
+    }
+
+    @Test
+    fun resetTagRestoresDialogueStyleOrNamedStyle() {
+        val ass = """
+            [V4+ Styles]
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+            Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+            Style: TopNote,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,2,0,8,10,10,10,1
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\an8\i1}临时{\r}复位到默认样式
+            Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an8\i1}临时{\rTopNote}切到顶部样式
+        """.trimIndent()
+        val cues = AssParser.parse(ass)
+        assertEquals(2, cues.size)
+        assertEquals(SubtitleAlignment.BOTTOM_CENTER, cues[0].alignment)
+        assertTrue(cues[0].bold)
+        assertFalse(cues[0].italic)
+        assertEquals("临时复位到默认样式", cues[0].text)
+        assertEquals(SubtitleAlignment.TOP_CENTER, cues[1].alignment)
+        assertFalse(cues[1].bold)
+        assertTrue(cues[1].italic)
+        assertEquals("临时切到顶部样式", cues[1].text)
     }
 }

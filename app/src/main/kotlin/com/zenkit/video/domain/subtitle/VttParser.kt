@@ -4,11 +4,14 @@ package com.zenkit.video.domain.subtitle
  * WebVTT（`.vtt`）字幕解析器。
  * - 跳过 `WEBVTT` 头和 `NOTE` / `STYLE` / `REGION` 块
  * - 每个 cue 可带一行标识；时间行 `00:01.000 --> 00:04.000`（也兼容 `,` 毫秒与 `MM:SS.mmm`），时间行后的 `line:` / `align:` 等设置忽略
- * - 去掉 `<v 说话人>`、`<c.xxx>`、`<00:00:01.000>` 等内联标签，还原 `&amp;` / `&lt;` / `&gt;` / `&nbsp;`
+ * - 去掉 `<v 说话人>`、`<c.xxx>`、`<00:00:01.000>` 等内联标签，还原 `&amp;` / `&lt;` / `&gt;` / `&nbsp;`；
+ *   块内出现 `<b>` / `<i>` 时整条字幕按加粗 / 斜体显示
  * - 时间倒挂或文本为空的 cue 跳过，结果按起始时间排序
  */
 object VttParser {
     private val TAG_PATTERN = Regex("""<[^>]+>""")
+    private val BOLD_TAG_PATTERN = Regex("""</?b>""", RegexOption.IGNORE_CASE)
+    private val ITALIC_TAG_PATTERN = Regex("""</?i>""", RegexOption.IGNORE_CASE)
 
     fun parse(content: String): List<SubtitleCue> {
         val normalized = content.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
@@ -51,12 +54,23 @@ object VttParser {
         val (startMs, endMs) = SubtitleTime.parseRange(block[arrowIndex]) ?: return null
         if (endMs <= startMs) return null
         val textLines = ArrayList<String>()
+        val rawLines = ArrayList<String>()
         for (i in arrowIndex + 1 until block.size) {
             val cleaned = cleanLine(block[i])
-            if (cleaned.isNotEmpty()) textLines.add(cleaned)
+            if (cleaned.isNotEmpty()) {
+                textLines.add(cleaned)
+                rawLines.add(block[i])
+            }
         }
         if (textLines.isEmpty()) return null
-        return SubtitleCue(startMs, endMs, textLines)
+        val joined = rawLines.joinToString("\n")
+        return SubtitleCue(
+            startMs = startMs,
+            endMs = endMs,
+            lines = textLines,
+            bold = BOLD_TAG_PATTERN.containsMatchIn(joined),
+            italic = ITALIC_TAG_PATTERN.containsMatchIn(joined),
+        )
     }
 
     private fun cleanLine(raw: String): String =

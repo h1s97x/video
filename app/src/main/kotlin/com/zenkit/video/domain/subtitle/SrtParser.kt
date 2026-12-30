@@ -4,11 +4,15 @@ package com.zenkit.video.domain.subtitle
  * SRT 字幕解析器。
  * 兼容 `,` 与 `.` 毫秒分隔符、可选的 `MM:SS` 短时间、BOM、CRLF / CR 换行；
  * 也兼容漏写块间空行的字幕块（遇到「下一条时间行」或「纯数字序号 + 时间行」即结束当前块）；
- * 去掉 `<i>`、`<font ...>`、`{\an8}` 这类样式标记；时间倒挂、时间溢出或空文本的块直接跳过。
+ * 去掉 `<i>`、`<font ...>`、`{\an8}` 这类样式标记，但会识别块内的 `{\anN}` 对齐与 `<b>` / `<i>` 粗斜体作为整条样式；
+ * 时间倒挂、时间溢出或空文本的块直接跳过。
  */
 object SrtParser {
     private val TIME_PATTERN = Regex("""(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})""")
     private val TAG_PATTERN = Regex("""<[^>]+>|\{[^}]*\}""")
+    private val AN_TAG_PATTERN = Regex("""\\an(\d)""")
+    private val BOLD_TAG_PATTERN = Regex("""</?b>""", RegexOption.IGNORE_CASE)
+    private val ITALIC_TAG_PATTERN = Regex("""</?i>""", RegexOption.IGNORE_CASE)
     private const val MAX_HOURS = (Long.MAX_VALUE - 3_599_999L) / 3_600_000L
 
     fun parse(content: String): List<SubtitleCue> {
@@ -25,17 +29,31 @@ object SrtParser {
             val times = parseArrowLine(line)
             i++
             if (times == null) continue
-            val textLines = ArrayList<String>()
+            val rawLines = ArrayList<String>()
             while (i < lines.size && lines[i].isNotBlank()) {
                 if (startsNextCue(lines, i)) break
-                val cleaned = cleanLine(lines[i])
-                if (cleaned.isNotEmpty()) textLines.add(cleaned)
+                rawLines.add(lines[i])
                 i++
             }
+            val textLines = rawLines.map(::cleanLine).filter { it.isNotEmpty() }
             if (textLines.isEmpty()) continue
             val (startMs, endMs) = times
             if (endMs <= startMs) continue
-            cues.add(SubtitleCue(startMs, endMs, textLines))
+            val joined = rawLines.joinToString("\n")
+            val alignment = AN_TAG_PATTERN.findAll(joined).lastOrNull()
+                ?.groupValues?.get(1)?.toIntOrNull()
+                ?.let(SubtitleAlignment::fromAssAn)
+                ?: SubtitleAlignment.DEFAULT
+            cues.add(
+                SubtitleCue(
+                    startMs = startMs,
+                    endMs = endMs,
+                    lines = textLines,
+                    alignment = alignment,
+                    bold = BOLD_TAG_PATTERN.containsMatchIn(joined),
+                    italic = ITALIC_TAG_PATTERN.containsMatchIn(joined),
+                ),
+            )
         }
         return cues.sortedBy { it.startMs }
     }

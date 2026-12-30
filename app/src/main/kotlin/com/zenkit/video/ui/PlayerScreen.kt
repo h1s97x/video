@@ -96,6 +96,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,6 +115,7 @@ import com.zenkit.video.domain.gesture.TapZone
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleAlignment
 import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
@@ -635,17 +637,47 @@ fun PlayerScreen(
             }
         }
 
-        // 4. 字幕叠加层
+        // 4. 字幕叠加层（外挂字幕按自身对齐 / 粗体 / 斜体渲染；内嵌字幕与无样式字幕保持底部居中）
         if (subtitleText != null && error == null) {
             val outlineWidthPx = with(LocalDensity.current) { route.subtitleOutline.widthDp.dp.toPx() }
             val hasOutline = route.subtitleOutline.widthDp > 0f
             val fontSize = route.subtitleFontScale.scaled(if (inPip) 13f else 16f).sp
             val lineHeight = route.subtitleFontScale.scaled(if (inPip) 18f else 23f).sp
+            val cue = if (route.embeddedActive) null else externalCue
+            val alignment = cue?.alignment ?: SubtitleAlignment.DEFAULT
+            val fontWeight = if (cue?.bold == true) FontWeight.Bold else FontWeight.Medium
+            val fontStyle = if (cue?.italic == true) FontStyle.Italic else FontStyle.Normal
+            val textAlign = when {
+                alignment.isLeft -> TextAlign.Start
+                alignment.isRight -> TextAlign.End
+                else -> TextAlign.Center
+            }
+            val boxAlignment = when (alignment) {
+                SubtitleAlignment.BOTTOM_LEFT -> Alignment.BottomStart
+                SubtitleAlignment.BOTTOM_CENTER -> Alignment.BottomCenter
+                SubtitleAlignment.BOTTOM_RIGHT -> Alignment.BottomEnd
+                SubtitleAlignment.MIDDLE_LEFT -> Alignment.CenterStart
+                SubtitleAlignment.MIDDLE_CENTER -> Alignment.Center
+                SubtitleAlignment.MIDDLE_RIGHT -> Alignment.CenterEnd
+                SubtitleAlignment.TOP_LEFT -> Alignment.TopStart
+                SubtitleAlignment.TOP_CENTER -> Alignment.TopCenter
+                SubtitleAlignment.TOP_RIGHT -> Alignment.TopEnd
+            }
+            val positionModifier = when {
+                alignment.isTop ->
+                    Modifier
+                        .statusBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, top = if (inPip) 8.dp else 72.dp)
+                alignment.isMiddle -> Modifier.padding(start = 20.dp, end = 20.dp)
+                else ->
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, bottom = if (inPip) 8.dp else 104.dp)
+            }
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, bottom = if (inPip) 8.dp else 104.dp)
+                    .align(boxAlignment)
+                    .then(positionModifier)
                     .then(
                         if (route.subtitleBackground == SubtitleBackground.NONE) {
                             Modifier
@@ -664,8 +696,9 @@ fun PlayerScreen(
                         color = Color(route.subtitleOutline.argb),
                         fontSize = fontSize,
                         lineHeight = lineHeight,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
+                        fontWeight = fontWeight,
+                        fontStyle = fontStyle,
+                        textAlign = textAlign,
                         style = TextStyle(drawStyle = Stroke(width = outlineWidthPx)),
                     )
                 }
@@ -674,8 +707,9 @@ fun PlayerScreen(
                     color = Color(route.subtitleTextColor.argb),
                     fontSize = fontSize,
                     lineHeight = lineHeight,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
+                    fontWeight = fontWeight,
+                    fontStyle = fontStyle,
+                    textAlign = textAlign,
                     style = TextStyle(
                         shadow = if (hasOutline) {
                             null
