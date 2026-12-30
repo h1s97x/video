@@ -2,6 +2,8 @@ package com.zenkit.video.domain
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class PipPolicyTest {
 
@@ -31,5 +33,14 @@ class PipPolicyTest {
         assertEquals(1778 to 1000, PipPolicy.rational(Float.NaN))
         assertEquals(1778 to 1000, PipPolicy.rational(Float.POSITIVE_INFINITY))
         assertEquals(1778 to 1000, PipPolicy.rational(Float.NEGATIVE_INFINITY))
+    }
+
+    @Test
+    fun autoEnterOnlyWhilePlayingWithoutError() {
+        assertTrue(PipPolicy.canAutoEnter(hasVideo = true, isPlaying = true, hasError = false))
+        assertFalse(PipPolicy.canAutoEnter(hasVideo = true, isPlaying = false, hasError = false))
+        assertFalse(PipPolicy.canAutoEnter(hasVideo = true, isPlaying = true, hasError = true))
+        assertFalse(PipPolicy.canAutoEnter(hasVideo = false, isPlaying = true, hasError = false))
+        assertFalse(PipPolicy.canAutoEnter(hasVideo = false, isPlaying = false, hasError = true))
     }
 }

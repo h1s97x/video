@@ -3,9 +3,10 @@ package com.zenkit.video.domain
 import kotlin.math.roundToInt
 
 /**
- * 画中画（PiP）宽高比规则：
- * 系统只接受 [MIN_ASPECT, MAX_ASPECT] 之间的画面比例，非法或未知比例回退到 16:9；
- * 比例换算为千分比整数（宽, 高），供 `android.util.Rational` 使用。
+ * 画中画（PiP）规则：
+ * - 宽高比：系统只接受 [MIN_ASPECT, MAX_ASPECT] 之间的画面比例，非法或未知比例回退到 16:9；
+ *   比例换算为千分比整数（宽, 高），供 `android.util.Rational` 使用；
+ * - 自动进入：只有打开播放器、正在播放且没有播放错误时，用户离开应用才自动进入小窗。
  */
 object PipPolicy {
     const val MIN_ASPECT = 0.4184f
@@ -25,4 +26,8 @@ object PipPolicy {
             1000 to (1000f / clamped).roundToInt()
         }
     }
+
+    /** 是否允许用户离开应用时自动进入画中画（Android 12+ 由系统处理，更低版本在 onUserLeaveHint 里主动进入）。 */
+    fun canAutoEnter(hasVideo: Boolean, isPlaying: Boolean, hasError: Boolean): Boolean =
+        hasVideo && isPlaying && !hasError
 }

@@ -73,7 +73,9 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         val route = viewModel.state.value.player ?: return
-        if (route.error == null && route.isPlaying) enterPip()
+        if (PipPolicy.canAutoEnter(hasVideo = true, isPlaying = route.isPlaying, hasError = route.error != null)) {
+            enterPip()
+        }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -107,7 +109,13 @@ class MainActivity : ComponentActivity() {
             .setAspectRatio(Rational(width, height))
             .setActions(pipActions(playing))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(route != null && route.isPlaying && route.error == null)
+            builder.setAutoEnterEnabled(
+                PipPolicy.canAutoEnter(
+                    hasVideo = route != null,
+                    isPlaying = playing,
+                    hasError = route?.error != null,
+                ),
+            )
             builder.setSeamlessResizeEnabled(true)
         }
         return builder.build()
