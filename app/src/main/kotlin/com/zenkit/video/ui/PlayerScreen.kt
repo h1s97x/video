@@ -291,12 +291,17 @@ fun PlayerScreen(
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         viewModel.endExternalPicker()
         if (uri != null) {
+            // 记住的字幕要在下次打开 / 重启后仍能读取，因此申请持久化读权限；部分提供方不支持，失败时忽略
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             val name = queryDisplayName(context, uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "外挂字幕.srt"
             viewModel.loadSubtitleFromUri(uri.toString(), name)
         }
     }
     val launchSubtitlePicker: () -> Unit = {
         viewModel.beginExternalPicker()
+        // 保持 */* ：多数文件提供方把 .srt / .ass 标成 application/octet-stream，按 MIME 过滤会看不到字幕文件
         runCatching { subtitlePicker.launch(arrayOf("*/*")) }.onFailure { viewModel.endExternalPicker() }
     }
 
@@ -1545,7 +1550,6 @@ private fun SpeedSheet(
         }
     }
 }
-
 
 @Composable
 private fun QueueSheet(

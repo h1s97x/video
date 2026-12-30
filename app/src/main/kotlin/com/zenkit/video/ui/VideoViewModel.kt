@@ -22,6 +22,8 @@ import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.ResumePolicy
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleBackground
+import com.zenkit.video.domain.subtitle.SubtitleCue
+import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
 import com.zenkit.video.domain.subtitle.SubtitleOutline
@@ -650,6 +652,10 @@ class VideoViewModel(
         subtitleJob?.cancel()
         deactivateEmbeddedTrack()
         setSubtitleState(SubtitleState())
+        // 主动关闭字幕时同时忘掉该视频手动选择的字幕，下次打开不再自动恢复
+        route.currentVideo?.let { video ->
+            runCatching { preferences.savePickedSubtitle(video.id, null) }
+        }
     }
 
     /** 当前视频已加载的外挂字幕轨之间切换；未知轨道忽略，切换后自动显示字幕并关闭内嵌字幕。 */
@@ -703,7 +709,7 @@ class VideoViewModel(
         runCatching { player.selectEmbeddedTrack(null) }
     }
 
-    /** 手动选择字幕文件（系统文件选择器返回的 content URI）：已有外挂轨时追加并选中新轨。 */
+    /** 手动选择字幕文件（系统文件选择器返回的 content URI）：已有外挂轨时追加并选中新轨，并记住该视频的选择。 */
     fun loadSubtitleFromUri(uri: String, displayName: String) {
         val route = _state.value.player ?: return
         val video = route.currentVideo ?: return
@@ -734,6 +740,10 @@ class VideoViewModel(
                         offsetMs = previous.offsetMs,
                     ),
                 )
+                // 读取成功才记忆：失败 / 解析不出字幕时保留上次有效的选择
+                runCatching {
+                    preferences.savePickedSubtitle(video.id, SubtitleFile(displayName = displayName, relativePath = "", uri = uri))
+                }
             }
         }
     }
@@ -753,34 +763,63 @@ class VideoViewModel(
     private fun startAutoSubtitle(video: VideoItem) {
         subtitleJob?.cancel()
         subtitleJob = workScope.launch {
-            val tracks = runCatching {
+            val picked = runCatching { preferences.loadPickedSubtitle(video.id) }.getOrNull()
+            val loaded = runCatching {
                 withContext(io) {
-                    repository.findSidecarSubtitles(video).mapNotNull { file ->
-                        val text = repository.loadSubtitleText(file.uri) ?: return@mapNotNull null
-                        val cues = runCatching { SubtitleParser.parse(text, file.displayName) }
-                            .getOrDefault(emptyList())
-                        if (cues.isEmpty()) {
-                            null
-                        } else {
+                    val sidecars = repository.findSidecarSubtitles(video)
+                        .filterNot { it.uri == picked?.uri }
+                        .mapNotNull { file ->
+                            parseSubtitle(file.uri, file.displayName)?.let { cues ->
+                                SubtitleTrackInfo(
+                                    id = file.uri,
+                                    fileName = file.displayName,
+                                    cues = cues,
+                                    autoDetected = true,
+                                )
+                            }
+                        }.distinctBy { it.id }
+                    // 上次手动选择的字幕（SAF）读得到才恢复，并优先选中
+                    val pickedTrack = picked?.let { file ->
+                        parseSubtitle(file.uri, file.displayName)?.let { cues ->
                             SubtitleTrackInfo(
                                 id = file.uri,
                                 fileName = file.displayName,
                                 cues = cues,
-                                autoDetected = true,
+                                autoDetected = false,
                             )
                         }
-                    }.distinctBy { it.id }
+                    }
+                    sidecars to pickedTrack
                 }
-            }.getOrNull().orEmpty()
+            }
             if (_state.value.player?.currentVideo?.id != video.id) return@launch
+            val result = loaded.getOrNull()
+            // 记住的字幕已失效（文件被删 / 授权失效 / 内容解析不出字幕）：清掉记忆，回退到自动匹配结果
+            if (picked != null && loaded.isSuccess && result?.second == null) {
+                runCatching { preferences.savePickedSubtitle(video.id, null) }
+            }
+            val tracks = result?.let { (sidecars, pickedTrack) ->
+                (sidecars + listOfNotNull(pickedTrack)).distinctBy { it.id }
+            }.orEmpty()
             setSubtitleState(
                 if (tracks.isEmpty()) {
                     SubtitleState()
                 } else {
-                    SubtitleState(tracks = tracks, selectedId = tracks.first().id, visible = true)
+                    SubtitleState(
+                        tracks = tracks,
+                        selectedId = result?.second?.id ?: tracks.first().id,
+                        visible = true,
+                    )
                 },
             )
         }
+    }
+
+    /** 读取并解析一份字幕文本；读不到或解析不出字幕时返回 null。 */
+    private fun parseSubtitle(uri: String, displayName: String): List<SubtitleCue>? {
+        val text = repository.loadSubtitleText(uri) ?: return null
+        val cues = runCatching { SubtitleParser.parse(text, displayName) }.getOrDefault(emptyList())
+        return cues.ifEmpty { null }
     }
 
     private fun setSubtitleState(subtitle: SubtitleState) {

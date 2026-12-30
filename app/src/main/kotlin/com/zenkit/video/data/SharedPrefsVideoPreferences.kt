@@ -9,11 +9,13 @@ import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleBackground
+import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOutline
+import com.zenkit.video.domain.subtitle.SubtitlePickCodec
 import com.zenkit.video.domain.subtitle.SubtitleTextColor
 
-/** 播放历史、倍速、循环模式、画面缩放、视频库排序、字幕样式与手势引导标记的 SharedPreferences 持久化。 */
+/** 播放历史、倍速、循环模式、画面缩放、视频库排序、字幕样式、手动选择的字幕与手势引导标记的 SharedPreferences 持久化。 */
 class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -87,6 +89,26 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         prefs.edit().putBoolean(KEY_GESTURE_GUIDE_SEEN, seen).apply()
     }
 
+    override fun loadPickedSubtitle(videoId: Long): SubtitleFile? {
+        if (videoId <= 0L) return null
+        return SubtitlePickCodec.decode(prefs.getString(pickedKey(videoId), null))
+    }
+
+    override fun savePickedSubtitle(videoId: Long, file: SubtitleFile?) {
+        if (videoId <= 0L) return
+        val editor = prefs.edit()
+        val encoded = file?.let { SubtitlePickCodec.encode(it) }
+        if (encoded == null) {
+            editor.remove(pickedKey(videoId))
+        } else {
+            editor.putString(pickedKey(videoId), encoded)
+        }
+        editor.apply()
+    }
+
+    /** 每个视频一条记忆：key 前缀 + MediaStore 视频 id。 */
+    private fun pickedKey(videoId: Long): String = "$KEY_PICKED_SUBTITLE_PREFIX$videoId"
+
     companion object {
         const val PREFS_NAME = "video_prefs"
         const val KEY_HISTORY = "history"
@@ -99,5 +121,8 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         const val KEY_SUBTITLE_BACKGROUND = "subtitle_background"
         const val KEY_SUBTITLE_OUTLINE = "subtitle_outline"
         const val KEY_GESTURE_GUIDE_SEEN = "gesture_guide_seen"
+
+        /** 手动选择的字幕（SAF）按视频 id 分 key 存放，前缀后接视频 id。 */
+        const val KEY_PICKED_SUBTITLE_PREFIX = "picked_subtitle_"
     }
 }

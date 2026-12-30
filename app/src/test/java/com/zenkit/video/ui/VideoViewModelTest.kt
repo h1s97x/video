@@ -95,6 +95,9 @@ class VideoViewModelTest {
         var subtitleBackground: SubtitleBackground = SubtitleBackground.DEFAULT
         var subtitleOutline: SubtitleOutline = SubtitleOutline.DEFAULT
         var gestureGuideSeen: Boolean = false
+        val pickedSubtitles = mutableMapOf<Long, SubtitleFile>()
+        var savePickedSubtitleCount: Int = 0
+        var failSavePickedSubtitle: Boolean = false
         var saveHistoryCount: Int = 0
         var saveSpeedCount: Int = 0
         var failSaveSpeed: Boolean = false
@@ -166,6 +169,14 @@ class VideoViewModelTest {
         override fun saveGestureGuideSeen(seen: Boolean) {
             gestureGuideSeen = seen
             saveGestureGuideSeenCount++
+        }
+
+        override fun loadPickedSubtitle(videoId: Long): SubtitleFile? = pickedSubtitles[videoId]
+
+        override fun savePickedSubtitle(videoId: Long, file: SubtitleFile?) {
+            savePickedSubtitleCount++
+            if (failSavePickedSubtitle) throw IllegalStateException("disk full")
+            if (file == null) pickedSubtitles.remove(videoId) else pickedSubtitles[videoId] = file
         }
     }
 
@@ -360,6 +371,7 @@ class VideoViewModelTest {
         subtitleBackground: SubtitleBackground = SubtitleBackground.DEFAULT,
         subtitleOutline: SubtitleOutline = SubtitleOutline.DEFAULT,
         gestureGuideSeen: Boolean = false,
+        pickedSubtitles: Map<Long, SubtitleFile> = emptyMap(),
         clock: () -> Long = { 1_700_000_500_000L },
     ): Env {
         val repo = FakeRepository().apply { this.videos = videos }
@@ -374,6 +386,7 @@ class VideoViewModelTest {
             this.subtitleBackground = subtitleBackground
             this.subtitleOutline = subtitleOutline
             this.gestureGuideSeen = gestureGuideSeen
+            this.pickedSubtitles.putAll(pickedSubtitles)
         }
         val player = FakePlayer()
         val vm = VideoViewModel(
@@ -1367,6 +1380,107 @@ class VideoViewModelTest {
         env.vm.clearSubtitle()
         val cleared = env.vm.state.value.player?.subtitle
         assertEquals(SubtitleState(), cleared)
+    }
+
+    @Test
+    fun manualSubtitlePickIsRememberedAndRestoredOnReopen() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.srt", "Movies/", "content://sub/1")))
+        env.repo.subtitleTexts = mapOf("content://sub/1" to srtText, "content://doc/1" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals("视频1.srt", env.vm.state.value.player?.subtitle?.fileName)
+
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+        assertEquals("content://doc/1", env.prefs.pickedSubtitles[1L]?.uri)
+        assertEquals("我的字幕.srt", env.prefs.pickedSubtitles[1L]?.displayName)
+
+        // 退出播放器再重新打开：自动匹配的外挂字幕仍保留，上次手动选择的字幕被恢复并优先选中
+        env.vm.closePlayer()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        val restored = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertTrue(restored.hasTrack)
+        assertEquals(2, restored.tracks.size)
+        assertEquals("content://doc/1", restored.selectedTrack?.id)
+        assertEquals("我的字幕.srt", restored.fileName)
+        assertFalse(restored.autoDetected)
+        assertTrue(restored.visible)
+    }
+
+    @Test
+    fun staleRememberedPickIsDroppedAndSidecarKept() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1)),
+            pickedSubtitles = mapOf(1L to SubtitleFile("旧字幕.srt", "", "content://doc/missing")),
+        )
+        env.repo.subtitles = mapOf(1L to listOf(SubtitleFile("视频1.srt", "Movies/", "content://sub/1")))
+        env.repo.subtitleTexts = mapOf("content://sub/1" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        val subtitle = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals(1, subtitle.tracks.size)
+        assertEquals("视频1.srt", subtitle.fileName)
+        assertTrue(subtitle.autoDetected)
+        assertTrue(subtitle.visible)
+        // 记忆已失效：清掉，避免下次继续尝试读取
+        assertNull(env.prefs.pickedSubtitles[1L])
+        assertNull(env.vm.state.value.error)
+    }
+
+    @Test
+    fun failedManualSubtitleKeepsRememberedPick() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1)),
+            pickedSubtitles = mapOf(1L to SubtitleFile("我的字幕.srt", "", "content://doc/1")),
+        )
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText, "content://doc/bad" to null)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        assertEquals("我的字幕.srt", env.vm.state.value.player?.subtitle?.fileName)
+
+        env.vm.loadSubtitleFromUri("content://doc/bad", "坏字幕.srt")
+        assertEquals(VideoViewModel.ERROR_SUBTITLE_DECODE, env.vm.state.value.error)
+        assertEquals("content://doc/1", env.prefs.pickedSubtitles[1L]?.uri)
+        val kept = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals("我的字幕.srt", kept.fileName)
+        assertFalse(kept.loading)
+    }
+
+    @Test
+    fun clearingSubtitleForgetsRememberedPick() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText)
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+        assertEquals("content://doc/1", env.prefs.pickedSubtitles[1L]?.uri)
+
+        env.vm.clearSubtitle()
+        assertNull(env.prefs.pickedSubtitles[1L])
+        assertEquals(SubtitleState(), env.vm.state.value.player?.subtitle)
+
+        env.vm.closePlayer()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        val reopened = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertFalse(reopened.hasTrack)
+        assertNull(reopened.fileName)
+    }
+
+    @Test
+    fun rememberedPickWriteFailureStillKeepsSubtitleInSession() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.repo.subtitleTexts = mapOf("content://doc/1" to srtText)
+        env.prefs.failSavePickedSubtitle = true
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+
+        env.vm.loadSubtitleFromUri("content://doc/1", "我的字幕.srt")
+        val subtitle = requireNotNull(env.vm.state.value.player?.subtitle)
+        assertEquals("我的字幕.srt", subtitle.fileName)
+        assertTrue(subtitle.hasTrack)
+        assertNull(env.vm.state.value.error)
+        assertTrue(env.prefs.pickedSubtitles.isEmpty())
     }
 
     @Test

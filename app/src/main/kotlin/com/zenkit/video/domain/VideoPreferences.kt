@@ -4,11 +4,15 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleBackground
+import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOutline
 import com.zenkit.video.domain.subtitle.SubtitleTextColor
 
-/** 本地持久化偏好：最近播放 / 续播位置、倍速、循环模式、画面缩放、视频库排序、字幕样式与手势引导已读标记。 */
+/**
+ * 本地持久化偏好：最近播放 / 续播位置、倍速、循环模式、画面缩放、视频库排序、字幕样式、
+ * 每个视频手动选择的字幕（SAF）与手势引导已读标记。
+ */
 interface VideoPreferences {
     fun loadHistory(): List<HistoryEntry>
     fun saveHistory(entries: List<HistoryEntry>)
@@ -30,4 +34,10 @@ interface VideoPreferences {
     fun saveSubtitleOutline(outline: SubtitleOutline) {}
     fun loadGestureGuideSeen(): Boolean = false
     fun saveGestureGuideSeen(seen: Boolean) {}
+
+    /** 读取某个视频上次手动选择的字幕（SAF 文件）；没有记忆时返回 null。 */
+    fun loadPickedSubtitle(videoId: Long): SubtitleFile? = null
+
+    /** 记住某个视频手动选择的字幕；传 null 表示清除记忆。 */
+    fun savePickedSubtitle(videoId: Long, file: SubtitleFile?) {}
 }
