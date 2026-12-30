@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
             VideoApp(
                 viewModel = viewModel,
                 thumbnailLoader = container.thumbnailLoader,
+                frameLoader = container.frameLoader,
                 surfaceHost = container.player,
                 inPip = inPip,
                 onEnterPip = if (supportsPip()) ({ enterPip() }) else null,

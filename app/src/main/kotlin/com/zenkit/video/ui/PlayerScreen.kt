@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -26,6 +27,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -44,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -87,10 +90,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -101,12 +106,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.zenkit.video.data.VideoFrameLoader
 import com.zenkit.video.domain.VideoFormatter
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.gesture.GestureMath
@@ -114,6 +121,7 @@ import com.zenkit.video.domain.gesture.GestureMode
 import com.zenkit.video.domain.gesture.TapZone
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.playback.SeekPreviewPolicy
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleAlignment
 import com.zenkit.video.domain.subtitle.SubtitleBackground
@@ -142,6 +150,9 @@ private enum class PlayerSheet { SPEED, QUEUE, SUBTITLE }
 /** 拖动 / 双击时屏幕上方短暂出现的提示（进度 / 亮度 / 音量）。 */
 private data class PlayerHud(val icon: ImageVector?, val label: String, val fraction: Float?)
 
+/** 拖动进度条时预览气泡的宽度：缩略帧 124dp + 左右各 4dp 内边距（用固定值定位，避免首帧测量前偏移）。 */
+private val SeekPreviewBubbleWidth = 132.dp
+
 /**
  * 全屏播放器：
  * - 黑底 + 按视频宽高比自适应的 SurfaceView，控制层全部自绘（无 media3-ui）
@@ -158,6 +169,7 @@ fun PlayerScreen(
     viewModel: VideoViewModel,
     surfaceHost: VideoSurfaceHost,
     onClose: () -> Unit,
+    frameLoader: VideoFrameLoader? = null,
     modifier: Modifier = Modifier,
     inPip: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
@@ -871,6 +883,25 @@ fun PlayerScreen(
                 0f
             }
             val shownPosition = dragFraction?.let { (it * duration).toLong() } ?: positionMs
+            // 拖动进度条时的预览：时间气泡 + 防抖后取出的缩略帧（取帧失败只显示时间）
+            val previewTargetMs = dragFraction?.takeIf { duration > 0L }?.let { SeekPreviewPolicy.targetMs(it, duration) }
+            val previewTimeMs = previewTargetMs?.let { SeekPreviewPolicy.frameTimeMs(it) }
+            val previewKey = if (video != null && previewTimeMs != null) {
+                SeekPreviewPolicy.frameKey(video.id, previewTimeMs)
+            } else {
+                null
+            }
+            var previewFrame by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
+            LaunchedEffect(previewKey) {
+                if (previewKey == null || previewTimeMs == null || video == null || frameLoader == null) {
+                    previewFrame = null
+                    return@LaunchedEffect
+                }
+                val cached = frameLoader.cached(previewKey)
+                if (cached == null) delay(SeekPreviewPolicy.DEBOUNCE_MS)
+                val bitmap = cached ?: frameLoader.load(video.contentUri, previewTimeMs, previewKey)
+                if (bitmap != null) previewFrame = previewKey to bitmap
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -886,29 +917,53 @@ fun PlayerScreen(
                         color = Color.White,
                         modifier = Modifier.width(46.dp),
                     )
-                    Slider(
-                        value = sliderValue,
-                        onValueChange = { dragFraction = it },
-                        onValueChangeFinished = {
-                            val fraction = dragFraction
-                            dragFraction = null
-                            if (fraction != null && duration > 0L) {
-                                val target = (fraction * duration).toLong().coerceIn(0L, duration)
-                                viewModel.seekTo(target)
-                                positionMs = target
-                            }
-                        },
-                        enabled = duration > 0L,
-                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-                            disabledThumbColor = Color.White.copy(alpha = 0.4f),
-                            disabledActiveTrackColor = Color.White.copy(alpha = 0.4f),
-                            disabledInactiveTrackColor = Color.White.copy(alpha = 0.2f),
-                        ),
-                    )
+                    var sliderWidthPx by remember { mutableIntStateOf(0) }
+                    var bubbleHeightPx by remember { mutableIntStateOf(0) }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                            .onSizeChanged { sliderWidthPx = it.width },
+                    ) {
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = { dragFraction = it },
+                            onValueChangeFinished = {
+                                val fraction = dragFraction
+                                dragFraction = null
+                                if (fraction != null && duration > 0L) {
+                                    val target = SeekPreviewPolicy.targetMs(fraction, duration)
+                                    viewModel.seekTo(target)
+                                    positionMs = target
+                                }
+                            },
+                            enabled = duration > 0L,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.accent,
+                                activeTrackColor = palette.accent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                                disabledThumbColor = Color.White.copy(alpha = 0.4f),
+                                disabledActiveTrackColor = Color.White.copy(alpha = 0.4f),
+                                disabledInactiveTrackColor = Color.White.copy(alpha = 0.2f),
+                            ),
+                        )
+                        if (previewTargetMs != null && previewKey != null) {
+                            val density = LocalDensity.current
+                            val bubbleWidthPx = with(density) { SeekPreviewBubbleWidth.roundToPx() }
+                            val gapPx = with(density) { 6.dp.roundToPx() }
+                            val offsetX = SeekPreviewPolicy.bubbleOffsetPx(dragFraction ?: 0f, sliderWidthPx, bubbleWidthPx)
+                            val offsetY = -(bubbleHeightPx + gapPx)
+                            SeekPreviewBubble(
+                                targetMs = previewTargetMs,
+                                frame = previewFrame?.takeIf { it.first == previewKey }?.second,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset { IntOffset(offsetX, offsetY) }
+                                    .onSizeChanged { bubbleHeightPx = it.height },
+                            )
+                        }
+                    }
                     Text(
                         text = VideoFormatter.formatDuration(duration),
                         style = MaterialTheme.typography.labelSmall,
@@ -1406,6 +1461,39 @@ private fun GlassChip(
             style = MaterialTheme.typography.labelMedium,
             color = contentColor,
             maxLines = 1,
+        )
+    }
+}
+
+/** 进度条拖动预览：缩略帧（取到后显示）+ 目标时间；取帧失败或尚未返回时只显示时间。 */
+@Composable
+private fun SeekPreviewBubble(
+    targetMs: Long,
+    frame: Bitmap?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xE6141414))
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (frame != null) {
+            Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(width = 124.dp, height = 70.dp)
+                    .clip(RoundedCornerShape(6.dp)),
+            )
+        }
+        Text(
+            text = VideoFormatter.formatDuration(targetMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         )
     }
 }

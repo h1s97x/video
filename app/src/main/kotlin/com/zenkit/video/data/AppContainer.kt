@@ -16,5 +16,6 @@ class AppContainer(context: Context) {
             diskCache = ThumbnailDiskCache(File(appContext.cacheDir, "thumbnails")),
         )
     }
+    val frameLoader: VideoFrameLoader by lazy { VideoFrameLoader(appContext) }
     val player: ExoPlayerVideoPlayer by lazy { ExoPlayerVideoPlayer(appContext) }
 }

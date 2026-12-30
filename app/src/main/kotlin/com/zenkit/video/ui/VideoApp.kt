@@ -45,6 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zenkit.video.data.VideoFrameLoader
 import com.zenkit.video.data.VideoThumbnailLoader
 import com.zenkit.video.domain.PermissionPolicy
 import com.zenkit.video.playback.VideoSurfaceHost
@@ -61,13 +62,20 @@ import com.zenkit.video.ui.theme.VideoTheme
 fun VideoApp(
     viewModel: VideoViewModel,
     thumbnailLoader: VideoThumbnailLoader,
+    frameLoader: VideoFrameLoader,
     surfaceHost: VideoSurfaceHost,
     inPip: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
 ) {
     VideoTheme {
         CompositionLocalProvider(LocalThumbnailLoader provides thumbnailLoader) {
-            VideoContent(viewModel = viewModel, surfaceHost = surfaceHost, inPip = inPip, onEnterPip = onEnterPip)
+            VideoContent(
+                viewModel = viewModel,
+                frameLoader = frameLoader,
+                surfaceHost = surfaceHost,
+                inPip = inPip,
+                onEnterPip = onEnterPip,
+            )
         }
     }
 }
@@ -75,6 +83,7 @@ fun VideoApp(
 @Composable
 private fun VideoContent(
     viewModel: VideoViewModel,
+    frameLoader: VideoFrameLoader,
     surfaceHost: VideoSurfaceHost,
     inPip: Boolean,
     onEnterPip: (() -> Unit)?,
@@ -250,6 +259,7 @@ private fun VideoContent(
                     viewModel = viewModel,
                     surfaceHost = surfaceHost,
                     onClose = viewModel::closePlayer,
+                    frameLoader = frameLoader,
                     inPip = inPip,
                     onEnterPip = onEnterPip,
                     showGestureGuide = state.showGestureGuide,
