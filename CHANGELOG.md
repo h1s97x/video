@@ -6,6 +6,11 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- 目录单独加锁（PIN）：新增纯 Kotlin `FolderLockPolicy`（4 位半角数字校验、每个目录独立随机盐后做 SHA-256 摘要 `盐:摘要`、带版本头 `video-folder-locks-v1` 的按目录 key 升序纯文本编解码，损坏行跳过、版本不符返回空 map，不保存明文密码）；`VideoPreferences` / `SharedPrefsVideoPreferences` 新增 `loadFolderLocks` / `saveFolderLocks`（`folder_locks`）；`VideoUiState` 新增 `lockedFolderKeys` / `unlockedFolderKeys` / `hiddenFolderKeys` / `folderPinPrompt` 以及 `FolderPinMode`（UNLOCK / SET_LOCK）与 `FolderPinPrompt`；`VideoViewModel` 保留完整扫描列表，并通过 `rebuildLibrary` 统一重算界面可见状态：已加锁且本次会话未解锁的目录从全部 / 日期分组 / 搜索 / 最近 / 播放队列隐藏，目录列表仍保留全部目录，刷新、删除与重命名后隐藏关系保持一致；`openFolder` 对已加锁目录改为弹出访问密码对话框，新增 `requestSetFolderPin` / `submitFolderPin`（解锁校验失败提示「密码错误，请重试」，设锁校验 4 位数字与两次输入一致）/ `cancelFolderPin` / `removeFolderLock`（需处于已解锁打开的目录内才可解除并清除记录），解锁仅本次会话有效，`closeFolder` 与 `selectTab` 会重新上锁；`VideoLibraryScreen` 目录顶栏新增加锁 / 解除加锁按钮，目录卡片对已加锁目录改为挂锁占位并显示「已加锁 · N 个视频 / 点按输入 4 位密码查看」，新增数字键盘、圆点掩码、双输入确认的 `FolderPinDialog` 并在 `VideoApp` 接线；`VideoIcons` 新增 `Unlock` 图标并更新 `Lock` 说明；新增 `FolderLockPolicyTest`（8 个）与 6 个 `VideoViewModel` 单测。
+- 逐帧步进按实际帧率：`PlayerSnapshot` 与 `PlayerRoute` 新增 `frameRate`（fps，0 表示内核尚未提供），`ExoPlayerVideoPlayer` 在 `onTracksChanged` 从视频轨格式读取帧率（优先已选中的轨道，否则取首轨），跳转、切换媒体项与位置不连续时复位为 0；`FrameStepPolicy` 新增 `stepMsFor(frameRate)`（按 `round(1000 / fps)` 计算单帧步长并夹在 8–100ms，缺失 / 非有限 / 超出 1–240fps 时回退 30fps 的 33ms）与 `stepByFrameRate(...)`，原 `stepMs` 保留 33ms 默认步长；`VideoViewModel.stepFrame` 改用 `stepByFrameRate` 并把快照帧率映射进播放状态；补充 3 个 `FrameStepPolicyTest` 与 1 个 `VideoViewModel` 单测。
+
 ## [0.0.3] - 2026-12-31
 
 ### Added
