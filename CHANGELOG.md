@@ -6,6 +6,14 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-31
+
+### Added
+
+- A-B 片段循环：新增纯 Kotlin `AbLoopPolicy` / `AbLoopState` / `AbLoopMark`（首次点按设 A 点、已有 A 点时再点设 B 点并要求 B 点距 A 点至少 1 秒（时长不足时按片长收紧），A、B 都设好后点按取消；位置夹到 `[0, 时长]`；播放位置到达 B 点（`>= B`）时返回应跳回的 A 点）；`PlayerRoute` 新增 `abLoop`；`VideoViewModel` 新增 `toggleAbLoop()` 与 `onPositionTick` 中的循环跳转（到达 B 点即 `seekTo(A)`，优先于历史进度写入），切换视频或退出播放器后清空；`PlayerScreen` 底部控制行新增 A-B 循环胶囊（显示「A-B」/「A-B 设 B 点」/「A-B 循环中」）并用 HUD 提示 B 点过近、已设 A 点与循环区间；新增 5 个 `AbLoopPolicyTest` 与 4 个 `VideoViewModel` 单测。
+- 睡眠定时器：新增纯 Kotlin `SleepTimerOption`（关闭 / 15、30、60 分钟 / 播完本视频）与 `SleepTimerPolicy` / `SleepTimerState`（启动时计算到期时刻、剩余时间夹到不小于 0、到达或超过到期时刻即到期）；`VideoPlayer` 新增 `setPauseAtEndOfMediaItems` 默认实现，`ExoPlayerVideoPlayer` 在创建内核与重开队列时应用（`ExoPlayer.setPauseAtEndOfMediaItems`）；`PlayerRoute` 新增 `sleepTimer` / `sleepTimerFired`；`VideoViewModel` 新增 `setSleepTimer` / `consumeSleepTimerFired`，倒计时到期时暂停播放并发出一次提示，`onPositionTick` 优先检查到期，「播完本视频」在最后一项进入 ENDED 或内核在片尾暂停（READY、非播放中且位置到达片长）时触发并解除内核开关，退出播放器或内核清空时收回定时；`PlayerScreen` 底部控制行新增定时胶囊（限时选项显示剩余倒计时，由刷新循环驱动更新），新增睡眠定时面板与触发提示，`VideoIcons` 新增 `Timer`；新增 5 个 `SleepTimerPolicyTest` 与 4 个 `VideoViewModel` 单测。
+- 多音轨切换：`VideoPlayer` 新增 `EmbeddedAudioTrack` 与 `selectAudioTrack(trackId)` 默认实现，`PlayerSnapshot` / `PlayerRoute` 新增 `audioTracks`（`PlayerRoute` 另有 `hasMultipleAudio` 派生属性）；`ExoPlayerVideoPlayer` 在 `onTracksChanged` 枚举音频轨（id 为 `audio-<group>-<track>`），记录绑定后用 `TrackSelectionOverride` 切换音轨、`clearOverridesOfType` 恢复自动选择，切换视频、重开队列、停止或释放时复位；新增纯 Kotlin `AudioTrackLabel`（按「标题 · 语言 · 声道」拼接，常用语言代码译为中文，声道 1 单声道 / 2 立体声 / 更多为「N 声道」，全缺省回退「音轨 N」）；`VideoViewModel` 新增 `selectAudioTrack`（未知 id 忽略）；`PlayerScreen` 在音轨多于 1 条时显示「音轨 N」胶囊与音轨面板（当前 / 切换），选择后显示 HUD 提示；新增 5 个 `AudioTrackLabelTest` 与 3 个 `VideoViewModel` 单测。
+
 ## [0.0.4] - 2026-12-31
 
 ### Added
