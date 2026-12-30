@@ -2,6 +2,8 @@ package com.zenkit.video.domain.gesture
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class GestureMathTest {
 
@@ -112,6 +114,23 @@ class GestureMathTest {
     @Test
     fun boostSpeedIsTwiceNormalSpeed() {
         assertEquals(2.0f, GestureMath.BOOST_SPEED)
+    }
+
+    @Test
+    fun controlOverlayBlocksOnlyVisibleTopAndBottomRegions() {
+        assertFalse(GestureMath.isControlOverlay(50f, 1000f, 120f, 150f, controlsVisible = false))
+        assertTrue(GestureMath.isControlOverlay(50f, 1000f, 120f, 150f, controlsVisible = true))
+        assertTrue(GestureMath.isControlOverlay(119.9f, 1000f, 120f, 150f, controlsVisible = true))
+        assertFalse(GestureMath.isControlOverlay(120f, 1000f, 120f, 150f, controlsVisible = true))
+        assertFalse(GestureMath.isControlOverlay(500f, 1000f, 120f, 150f, controlsVisible = true))
+        assertFalse(GestureMath.isControlOverlay(849.9f, 1000f, 120f, 150f, controlsVisible = true))
+        assertTrue(GestureMath.isControlOverlay(850f, 1000f, 120f, 150f, controlsVisible = true))
+        assertTrue(GestureMath.isControlOverlay(1000f, 1000f, 120f, 150f, controlsVisible = true))
+        // 未测量到对应控制栏高度时不拦截
+        assertFalse(GestureMath.isControlOverlay(50f, 1000f, 0f, 150f, controlsVisible = true))
+        assertFalse(GestureMath.isControlOverlay(950f, 1000f, 120f, 0f, controlsVisible = true))
+        assertFalse(GestureMath.isControlOverlay(950f, 0f, 120f, 150f, controlsVisible = true))
+        assertTrue(GestureMath.isControlOverlay(50f, 0f, 120f, 150f, controlsVisible = true))
     }
 
     @Test

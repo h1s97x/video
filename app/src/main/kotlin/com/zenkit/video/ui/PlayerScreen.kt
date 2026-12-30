@@ -91,6 +91,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -177,6 +178,10 @@ fun PlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
     var hud by remember { mutableStateOf<PlayerHud?>(null) }
+    // 顶部栏 / 底部控制栏实测高度：控制层可见时这些区域不触发全屏手势，避免与现有控件冲突
+    var topControlHeight by remember { mutableIntStateOf(0) }
+    var bottomControlHeight by remember { mutableIntStateOf(0) }
+    var dragBlocked by remember { mutableStateOf(false) }
     var dragMode by remember { mutableStateOf(GestureMode.NONE) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var longPressActive by remember { mutableStateOf(false) }
@@ -366,14 +371,23 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(videoId, touchLocked) {
+                    .pointerInput(videoId, touchLocked, controlsVisible, topControlHeight, bottomControlHeight) {
                         if (touchLocked) {
                             // 触控锁定：只响应单击，用于显示 / 隐藏解锁提示
                             detectTapGestures(onTap = { showUnlock = !showUnlock })
                         } else {
                             detectTapGestures(
-                                onTap = {
-                                    controlsVisible = if (currentRoute.isPlaying) !controlsVisible else true
+                                onTap = { offset ->
+                                    val blocked = GestureMath.isControlOverlay(
+                                        y = offset.y,
+                                        height = size.height.toFloat(),
+                                        topBarHeight = topControlHeight.toFloat(),
+                                        bottomBarHeight = bottomControlHeight.toFloat(),
+                                        controlsVisible = controlsVisible,
+                                    )
+                                    if (!blocked) {
+                                        controlsVisible = if (currentRoute.isPlaying) !controlsVisible else true
+                                    }
                                 },
                                 onLongPress = {
                                     val routeNow = currentRoute
@@ -398,34 +412,57 @@ fun PlayerScreen(
                                     }
                                 },
                                 onDoubleTap = { offset ->
-                                    val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                                    val zone = GestureMath.tapZone(offset.x, widthPx)
-                                    if (zone == TapZone.CENTER) {
-                                        haptics.tick()
-                                        viewModel.togglePlayPause()
-                                        controlsVisible = true
-                                    } else {
-                                        val duration = currentRoute.durationMs
-                                        val pos = viewModel.currentPositionMs()
-                                        val target = GestureMath.tapSeekTarget(pos, zone, duration)
-                                        viewModel.seekTo(target)
-                                        haptics.tick()
-                                        positionMs = target
-                                        val prefix = if (zone == TapZone.LEFT) "快退" else "快进"
-                                        hud = PlayerHud(
-                                            icon = null,
-                                            label = "$prefix ${VideoFormatter.formatDuration(abs(target - pos))} · ${VideoFormatter.formatDuration(target)}",
-                                            fraction = if (duration > 0L) target.toFloat() / duration else null,
-                                        )
+                                    val blocked = GestureMath.isControlOverlay(
+                                        y = offset.y,
+                                        height = size.height.toFloat(),
+                                        topBarHeight = topControlHeight.toFloat(),
+                                        bottomBarHeight = bottomControlHeight.toFloat(),
+                                        controlsVisible = controlsVisible,
+                                    )
+                                    if (!blocked) {
+                                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                                        val zone = GestureMath.tapZone(offset.x, widthPx)
+                                        if (zone == TapZone.CENTER) {
+                                            val ended = currentRoute.phase == PlaybackPhase.ENDED
+                                            val wasPlaying = currentRoute.isPlaying
+                                            haptics.tick()
+                                            viewModel.togglePlayPause()
+                                            controlsVisible = true
+                                            hud = when {
+                                                ended -> PlayerHud(VideoIcons.Play, "重新播放", null)
+                                                wasPlaying -> PlayerHud(VideoIcons.Pause, "已暂停", null)
+                                                else -> PlayerHud(VideoIcons.Play, "继续播放", null)
+                                            }
+                                        } else {
+                                            val duration = currentRoute.durationMs
+                                            val pos = viewModel.currentPositionMs()
+                                            val target = GestureMath.tapSeekTarget(pos, zone, duration)
+                                            viewModel.seekTo(target)
+                                            haptics.tick()
+                                            positionMs = target
+                                            val prefix = if (zone == TapZone.LEFT) "快退" else "快进"
+                                            hud = PlayerHud(
+                                                icon = null,
+                                                label = "$prefix ${VideoFormatter.formatDuration(abs(target - pos))} · ${VideoFormatter.formatDuration(target)}",
+                                                fraction = if (duration > 0L) target.toFloat() / duration else null,
+                                            )
+                                        }
                                     }
                                 },
                             )
                         }
                     }
-                    .pointerInput(videoId, touchLocked) {
+                    .pointerInput(videoId, touchLocked, controlsVisible, topControlHeight, bottomControlHeight) {
                         if (!touchLocked) {
                             detectDragGestures(
                                 onDragStart = { offset ->
+                                    dragBlocked = GestureMath.isControlOverlay(
+                                        y = offset.y,
+                                        height = size.height.toFloat(),
+                                        topBarHeight = topControlHeight.toFloat(),
+                                        bottomBarHeight = bottomControlHeight.toFloat(),
+                                        controlsVisible = controlsVisible,
+                                    )
                                     dragMode = GestureMode.NONE
                                     startX = offset.x
                                     totalDx = 0f
@@ -439,73 +476,79 @@ fun PlayerScreen(
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    totalDx += dragAmount.x
-                                    totalDy += dragAmount.y
-                                    val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                                    val heightPx = size.height.toFloat().coerceAtLeast(1f)
-                                    if (dragMode == GestureMode.NONE) {
-                                        dragMode = GestureMath.detectMode(
-                                            totalDx = totalDx,
-                                            totalDy = totalDy,
-                                            startX = startX,
-                                            width = widthPx,
-                                            thresholdPx = viewConfiguration.touchSlop * 1.2f,
-                                        )
-                                    }
-                                    when (dragMode) {
-                                        GestureMode.SEEK -> {
-                                            val duration = currentRoute.durationMs
-                                            val target = GestureMath.seekTarget(dragStartPosition, totalDx, widthPx, duration)
-                                            dragSeekTarget = target
-                                            positionMs = target
-                                            val delta = GestureMath.formatDelta(target - dragStartPosition)
-                                            hud = PlayerHud(
-                                                icon = null,
-                                                label = "${VideoFormatter.formatDuration(target)} / ${VideoFormatter.formatDuration(duration)} · $delta",
-                                                fraction = if (duration > 0L) target.toFloat() / duration else null,
+                                    if (!dragBlocked) {
+                                        totalDx += dragAmount.x
+                                        totalDy += dragAmount.y
+                                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                                        val heightPx = size.height.toFloat().coerceAtLeast(1f)
+                                        if (dragMode == GestureMode.NONE) {
+                                            dragMode = GestureMath.detectMode(
+                                                totalDx = totalDx,
+                                                totalDy = totalDy,
+                                                startX = startX,
+                                                width = widthPx,
+                                                thresholdPx = viewConfiguration.touchSlop * 1.2f,
                                             )
                                         }
-                                        GestureMode.BRIGHTNESS -> {
-                                            val window = activity?.window
-                                            val target = GestureMath.brightnessTarget(
-                                                dragStartBrightness,
-                                                GestureMath.verticalFraction(totalDy, heightPx),
-                                            )
-                                            applyBrightness(window, target)
-                                            hud = PlayerHud(
-                                                icon = VideoIcons.Sun,
-                                                label = "亮度 ${GestureMath.brightnessPercent(target)}%",
-                                                fraction = target,
-                                            )
-                                        }
-                                        GestureMode.VOLUME -> {
-                                            val am = audioManager
-                                            if (am != null) {
-                                                val max = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
-                                                val target = GestureMath.volumeTarget(
-                                                    dragStartVolume,
-                                                    GestureMath.verticalFraction(totalDy, heightPx),
-                                                    max,
-                                                )
-                                                runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
+                                        when (dragMode) {
+                                            GestureMode.SEEK -> {
+                                                val duration = currentRoute.durationMs
+                                                val target = GestureMath.seekTarget(dragStartPosition, totalDx, widthPx, duration)
+                                                dragSeekTarget = target
+                                                positionMs = target
+                                                val delta = GestureMath.formatDelta(target - dragStartPosition)
                                                 hud = PlayerHud(
-                                                    icon = VideoIcons.Speaker,
-                                                    label = "音量 ${GestureMath.volumePercent(target, max)}%",
-                                                    fraction = if (max > 0) target.toFloat() / max else 0f,
+                                                    icon = null,
+                                                    label = "${VideoFormatter.formatDuration(target)} / ${VideoFormatter.formatDuration(duration)} · $delta",
+                                                    fraction = if (duration > 0L) target.toFloat() / duration else null,
                                                 )
                                             }
+                                            GestureMode.BRIGHTNESS -> {
+                                                val window = activity?.window
+                                                val target = GestureMath.brightnessTarget(
+                                                    dragStartBrightness,
+                                                    GestureMath.verticalFraction(totalDy, heightPx),
+                                                )
+                                                applyBrightness(window, target)
+                                                hud = PlayerHud(
+                                                    icon = VideoIcons.Sun,
+                                                    label = "亮度 ${GestureMath.brightnessPercent(target)}%",
+                                                    fraction = target,
+                                                )
+                                            }
+                                            GestureMode.VOLUME -> {
+                                                val am = audioManager
+                                                if (am != null) {
+                                                    val max = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+                                                    val target = GestureMath.volumeTarget(
+                                                        dragStartVolume,
+                                                        GestureMath.verticalFraction(totalDy, heightPx),
+                                                        max,
+                                                    )
+                                                    runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
+                                                    hud = PlayerHud(
+                                                        icon = VideoIcons.Speaker,
+                                                        label = "音量 ${GestureMath.volumePercent(target, max)}%",
+                                                        fraction = if (max > 0) target.toFloat() / max else 0f,
+                                                    )
+                                                }
+                                            }
+                                            GestureMode.NONE -> Unit
                                         }
-                                        GestureMode.NONE -> Unit
                                     }
                                 },
                                 onDragEnd = {
-                                    if (dragMode == GestureMode.SEEK) {
+                                    if (!dragBlocked && dragMode == GestureMode.SEEK) {
                                         viewModel.seekTo(dragSeekTarget)
                                         positionMs = dragSeekTarget
                                     }
+                                    dragBlocked = false
                                     dragMode = GestureMode.NONE
                                 },
-                                onDragCancel = { dragMode = GestureMode.NONE },
+                                onDragCancel = {
+                                    dragBlocked = false
+                                    dragMode = GestureMode.NONE
+                                },
                             )
                         }
                     },
@@ -661,6 +704,7 @@ fun PlayerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { topControlHeight = it.height }
                     .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
                     .statusBarsPadding()
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp),
@@ -791,6 +835,7 @@ fun PlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { bottomControlHeight = it.height }
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000))))
                     .navigationBarsPadding()
                     .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 12.dp),
@@ -1072,7 +1117,7 @@ private fun GestureGuide(
     val tips = listOf(
         "单击" to "显示或隐藏控制层",
         "双击左 / 右侧" to "快退 / 快进 10 秒",
-        "双击中间" to "播放 / 暂停",
+        "双击中间" to "暂停 / 继续播放",
         "长按屏幕" to "临时 2 倍速，松开恢复",
         "横滑" to "调整播放进度",
         "竖滑" to "左半屏亮度，右半屏音量",
@@ -1108,7 +1153,7 @@ private fun GestureGuide(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "这些操作可随时在播放器中使用",
+                text = "这些操作可随时在播放器中使用；控制栏与面板区域不会触发手势",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.muted,
             )

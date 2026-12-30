@@ -24,6 +24,23 @@ object GestureMath {
     /** 长按屏幕时的临时倍速（松开后恢复到用户设置的倍速）。 */
     const val BOOST_SPEED = 2.0f
 
+    /**
+     * 触摸落点是否位于当前可见的控制层区域（顶部栏或底部控制栏）。
+     * 控制层可见时落在这些区域内的点击 / 双击 / 拖动不再触发全屏手势，避免与按钮、进度条冲突。
+     */
+    fun isControlOverlay(
+        y: Float,
+        height: Float,
+        topBarHeight: Float,
+        bottomBarHeight: Float,
+        controlsVisible: Boolean,
+    ): Boolean {
+        if (!controlsVisible) return false
+        if (topBarHeight > 0f && y < topBarHeight) return true
+        if (bottomBarHeight > 0f && height > 0f && y >= height - bottomBarHeight) return true
+        return false
+    }
+
     /** 单击落点：左右各 30% 区域为快退 / 快进，中间 40% 为播放暂停。 */
     fun tapZone(x: Float, width: Float): TapZone = when {
         width <= 0f -> TapZone.CENTER
