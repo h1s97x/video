@@ -11,7 +11,7 @@ import com.zenkit.video.domain.subtitle.SubtitleTextColor
 
 /**
  * 本地持久化偏好：最近播放 / 续播位置、倍速、循环模式、画面缩放、视频库排序、字幕样式、
- * 每个视频手动选择的字幕（SAF）与手势引导已读标记。
+ * 每个视频手动选择的字幕（SAF）、手势引导已读标记与目录单独加锁的密码记录。
  */
 interface VideoPreferences {
     fun loadHistory(): List<HistoryEntry>
@@ -40,4 +40,10 @@ interface VideoPreferences {
 
     /** 记住某个视频手动选择的字幕；传 null 表示清除记忆。 */
     fun savePickedSubtitle(videoId: Long, file: SubtitleFile?) {}
+
+    /** 读取已加锁目录（目录 key → 密码记录，记录只含盐与摘要、不含明文密码）。 */
+    fun loadFolderLocks(): Map<Long, String> = emptyMap()
+
+    /** 保存已加锁目录；传空 map 表示已无加锁目录。 */
+    fun saveFolderLocks(locks: Map<Long, String>) {}
 }

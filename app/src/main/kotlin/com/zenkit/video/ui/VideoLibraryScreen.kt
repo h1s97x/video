@@ -66,8 +66,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zenkit.video.domain.FolderLockPolicy
 import com.zenkit.video.domain.VideoFolder
 import com.zenkit.video.domain.VideoFormatter
 import com.zenkit.video.domain.VideoItem
@@ -120,6 +123,10 @@ fun VideoLibraryScreen(
     onRenameSelected: () -> Unit,
     onSubmitRename: (String) -> Unit,
     onCancelRename: () -> Unit,
+    onRequestSetFolderPin: () -> Unit,
+    onRemoveFolderLock: () -> Unit,
+    onSubmitFolderPin: (String, String) -> Unit,
+    onCancelFolderPin: () -> Unit,
     onPlay: (queue: List<VideoItem>, startVideoId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -173,6 +180,7 @@ fun VideoLibraryScreen(
             route = folderRoute,
             count = state.folderVideos.size,
             totalSizeBytes = state.folderVideos.sumOf { it.sizeBytes },
+            locked = folderRoute.folderKey in state.lockedFolderKeys,
         )
     } else {
         null
@@ -223,7 +231,10 @@ fun VideoLibraryScreen(
                                 route = data.route,
                                 count = data.count,
                                 totalSizeBytes = data.totalSizeBytes,
+                                locked = data.locked,
                                 onBack = onCloseFolder,
+                                onRequestSetFolderPin = onRequestSetFolderPin,
+                                onRemoveFolderLock = onRemoveFolderLock,
                                 onManage = onEnterSelection,
                             )
                         }
@@ -314,6 +325,13 @@ fun VideoLibraryScreen(
                 onSubmit = onSubmitRename,
             )
         }
+        state.folderPinPrompt?.let { prompt ->
+            FolderPinDialog(
+                prompt = prompt,
+                onSubmit = onSubmitFolderPin,
+                onDismiss = onCancelFolderPin,
+            )
+        }
     }
 }
 
@@ -335,6 +353,7 @@ private data class FolderHeaderData(
     val route: FolderRoute,
     val count: Int,
     val totalSizeBytes: Long,
+    val locked: Boolean,
 )
 
 /** 首次加载时的骨架占位：与真实视频卡片相同的尺寸与圆角，避免转圈时的版面跳动。 */
@@ -603,7 +622,10 @@ private fun FolderDetailHeader(
     route: FolderRoute,
     count: Int,
     totalSizeBytes: Long,
+    locked: Boolean,
     onBack: () -> Unit,
+    onRequestSetFolderPin: () -> Unit,
+    onRemoveFolderLock: () -> Unit,
     onManage: () -> Unit,
 ) {
     val palette = LocalVideoPalette.current
@@ -634,6 +656,12 @@ private fun FolderDetailHeader(
                 color = palette.muted,
             )
         }
+        RoundIconButton(
+            icon = if (locked) VideoIcons.Unlock else VideoIcons.Lock,
+            contentDescription = if (locked) "解除目录加锁" else "为目录加锁",
+            onClick = if (locked) onRemoveFolderLock else onRequestSetFolderPin,
+        )
+        Spacer(Modifier.width(4.dp))
         if (count > 0) {
             RoundIconButton(
                 icon = VideoIcons.Manage,
@@ -944,6 +972,154 @@ private fun RenameVideoDialog(
     )
 }
 
+/** 只保留数字并截断为 4 位（与 FolderLockPolicy.PIN_LENGTH 一致）。 */
+private fun filterPin(raw: String): String = raw.filter { it in '0'..'9' }.take(FolderLockPolicy.PIN_LENGTH)
+
+/** 目录访问密码对话框：输入 4 位数字解锁已加锁目录，或为当前目录设置新密码（需输入两次确认）。 */
+@Composable
+private fun FolderPinDialog(
+    prompt: FolderPinPrompt,
+    onSubmit: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var pin by remember(prompt.folderKey, prompt.mode) { mutableStateOf("") }
+    var confirmPin by remember(prompt.folderKey, prompt.mode) { mutableStateOf("") }
+    val settingLock = prompt.mode == FolderPinMode.SET_LOCK
+    val submit: () -> Unit = {
+        keyboard?.hide()
+        onSubmit(pin, if (settingLock) confirmPin else pin)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceHigh,
+        titleContentColor = palette.text,
+        textContentColor = palette.muted,
+        title = {
+            Text(
+                text = if (settingLock) "设置访问密码" else "解锁目录",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.text,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = if (settingLock) {
+                        "为「${prompt.folderName}」设置 4 位数字访问密码。加锁后，该目录的视频会从全部、最近和搜索中隐藏，" +
+                            "只在本次会话解锁后可见。"
+                    } else {
+                        "输入「${prompt.folderName}」的 4 位访问密码。解锁只在本次会话有效，离开目录后重新上锁。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(12.dp))
+                PinInputField(
+                    value = pin,
+                    placeholder = "4 位数字密码",
+                    error = prompt.error != null,
+                    imeAction = if (settingLock) ImeAction.Next else ImeAction.Done,
+                    onValueChange = { pin = filterPin(it) },
+                    onDone = submit,
+                )
+                if (settingLock) {
+                    Spacer(Modifier.height(8.dp))
+                    PinInputField(
+                        value = confirmPin,
+                        placeholder = "再次输入密码",
+                        error = prompt.error != null,
+                        imeAction = ImeAction.Done,
+                        onValueChange = { confirmPin = filterPin(it) },
+                        onDone = submit,
+                    )
+                }
+                if (prompt.error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = prompt.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.danger,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = submit) {
+                Text(
+                    text = if (settingLock) "加锁" else "解锁",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.accent,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    keyboard?.hide()
+                    onDismiss()
+                },
+            ) {
+                Text(text = "取消", style = MaterialTheme.typography.labelLarge, color = palette.muted)
+            }
+        },
+    )
+}
+
+/** 密码输入框：只显示圆点掩码，错误态描红边框。 */
+@Composable
+private fun PinInputField(
+    value: String,
+    placeholder: String,
+    error: Boolean,
+    imeAction: ImeAction,
+    onValueChange: (String) -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalVideoPalette.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(VideoShapes.Tile)
+            .background(palette.surfaceAlt)
+            .border(
+                width = 1.dp,
+                color = if (error) palette.danger else palette.hairline,
+                shape = VideoShapes.Tile,
+            )
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.text),
+            cursorBrush = SolidColor(palette.accent),
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = imeAction),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
+            modifier = Modifier.fillMaxWidth(),
+            decorationBox = { innerTextField ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted.copy(alpha = 0.7f),
+                            maxLines = 1,
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+    }
+}
+
 // ---------- 各页签内容 ----------
 
 @Composable
@@ -1034,6 +1210,7 @@ private fun FoldersTabContent(
         itemsIndexed(items = state.folders, key = { _, folder -> folder.key }) { index, folder ->
             FolderCard(
                 folder = folder,
+                locked = folder.key in state.hiddenFolderKeys,
                 onClick = { onOpenFolder(folder) },
                 modifier = Modifier
                     .animateItem()
@@ -1309,10 +1486,11 @@ private fun VideoCard(
     }
 }
 
-/** 目录卡片：封面缩略图 + 中文目录名 + 数量 / 大小 / 总时长 + 路径。 */
+/** 目录卡片：封面缩略图 + 中文目录名 + 数量 / 大小 / 总时长 + 路径；已加锁目录用挂锁占位并隐藏内容摘要。 */
 @Composable
 private fun FolderCard(
     folder: VideoFolder,
+    locked: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1340,13 +1518,24 @@ private fun FolderCard(
         Box(
             modifier = Modifier
                 .size(64.dp)
-                .clip(VideoShapes.Cover),
+                .clip(VideoShapes.Cover)
+                .background(if (locked) palette.surfaceAlt else Color.Transparent),
+            contentAlignment = Alignment.Center,
         ) {
-            VideoThumbnail(
-                videoId = folder.cover.id,
-                modifier = Modifier.fillMaxSize(),
-                shape = VideoShapes.Cover,
-            )
+            if (locked) {
+                Icon(
+                    imageVector = VideoIcons.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                    tint = palette.muted,
+                )
+            } else {
+                VideoThumbnail(
+                    videoId = folder.cover.id,
+                    modifier = Modifier.fillMaxSize(),
+                    shape = VideoShapes.Cover,
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
@@ -1359,16 +1548,24 @@ private fun FolderCard(
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                text = VideoFormatter.formatFolderSummary(folder.count, folder.totalSizeBytes),
+                text = if (locked) {
+                    "已加锁 · ${folder.count} 个视频"
+                } else {
+                    VideoFormatter.formatFolderSummary(folder.count, folder.totalSizeBytes)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.muted,
                 maxLines = 1,
             )
             Spacer(Modifier.height(1.dp))
             Text(
-                text = "总时长 ${VideoFormatter.formatDuration(folder.totalDurationMs)} · ${VideoFormatter.displayPath(folder.path)}",
+                text = if (locked) {
+                    "点按输入 4 位密码查看"
+                } else {
+                    "总时长 ${VideoFormatter.formatDuration(folder.totalDurationMs)} · ${VideoFormatter.displayPath(folder.path)}"
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.muted,
+                color = if (locked) palette.onAccentSoft else palette.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

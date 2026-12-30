@@ -2,6 +2,7 @@ package com.zenkit.video.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zenkit.video.domain.FolderLockPolicy
 import com.zenkit.video.domain.RenameCheck
 import com.zenkit.video.domain.VideoEditOutcome
 import com.zenkit.video.domain.VideoFolder
@@ -100,8 +101,20 @@ class VideoViewModel(
     private val initialGestureGuide: Boolean =
         !runCatching { preferences.loadGestureGuideSeen() }.getOrDefault(false)
 
+    /** 目录加锁记录：目录 key → 密码记录（`盐:摘要`）；[VideoUiState.lockedFolderKeys] 始终与其 key 集合一致。 */
+    private val folderLocks: LinkedHashMap<Long, String> =
+        LinkedHashMap(runCatching { preferences.loadFolderLocks() }.getOrDefault(emptyMap()))
+
+    /** 最近一次扫描到的完整视频列表（含已加锁目录内的视频），上锁 / 解锁后据此重算界面可见列表。 */
+    private var allVideos: List<VideoItem> = emptyList()
+
     private val _state = MutableStateFlow(
-        VideoUiState(history = initialHistory, sort = initialSort, showGestureGuide = initialGestureGuide),
+        VideoUiState(
+            history = initialHistory,
+            sort = initialSort,
+            lockedFolderKeys = folderLocks.keys.toSet(),
+            showGestureGuide = initialGestureGuide,
+        ),
     )
     val state: StateFlow<VideoUiState> = _state.asStateFlow()
 
@@ -146,31 +159,50 @@ class VideoViewModel(
                 if (items == null) {
                     s.copy(loading = false, scanned = true, error = s.error ?: ERROR_LOAD_VIDEOS)
                 } else {
-                    s.copy(
-                        loading = false,
-                        scanned = true,
-                        videos = items,
-                        sections = VideoTimeline.group(items, zone, clock()),
-                        folders = VideoFolderGrouper.group(items),
-                        recent = recentOf(items, s.history),
-                        folderVideos = s.folderOpen?.let { route ->
-                            VideoSorter.sort(VideoFolderGrouper.videosIn(items, route.folderKey), s.sort)
-                        } ?: emptyList(),
-                    )
+                    allVideos = items
+                    rebuildLibrary(s.copy(loading = false, scanned = true), items)
                 }
             }
         }
     }
 
+    /**
+     * 用完整扫描列表 [all] 重算界面可见状态：
+     * 已加锁且本次会话未解锁的目录从全部 / 搜索 / 最近 / 播放队列隐藏；
+     * 目录列表仍保留全部目录（含已加锁，界面显示锁标记并提示输入密码）。
+     */
+    private fun rebuildLibrary(
+        s: VideoUiState,
+        all: List<VideoItem>,
+        history: List<HistoryEntry> = s.history,
+    ): VideoUiState {
+        val hidden = s.lockedFolderKeys - s.unlockedFolderKeys
+        val visible = all.filter { VideoFolderGrouper.folderKey(it) !in hidden }
+        return s.copy(
+            videos = visible,
+            sections = VideoTimeline.group(visible, zone, clock()),
+            folders = VideoFolderGrouper.group(all),
+            recent = recentOf(visible, history),
+            folderVideos = s.folderOpen?.let { route ->
+                VideoSorter.sort(VideoFolderGrouper.videosIn(all, route.folderKey), s.sort)
+            } ?: emptyList(),
+        )
+    }
+
     fun selectTab(tab: VideoTab) {
         if (_state.value.tab == tab && _state.value.folderOpen == null) return
-        _state.update {
-            it.copy(
-                tab = tab,
-                folderOpen = null,
-                folderVideos = emptyList(),
-                selectionMode = false,
-                selectedVideoIds = emptySet(),
+        _state.update { s ->
+            rebuildLibrary(
+                s.copy(
+                    tab = tab,
+                    folderOpen = null,
+                    folderVideos = emptyList(),
+                    selectionMode = false,
+                    selectedVideoIds = emptySet(),
+                    // 离开目录详情即重新上锁：解锁只在本次目录浏览期间有效
+                    unlockedFolderKeys = emptySet(),
+                ),
+                allVideos,
             )
         }
     }
@@ -195,24 +227,41 @@ class VideoViewModel(
         }
     }
 
+    /** 打开目录详情；目录已加锁且本次会话尚未解锁时不进入，改为弹出访问密码对话框。 */
     fun openFolder(folder: VideoFolder) {
+        val s = _state.value
+        if (folder.key in s.hiddenFolderKeys) {
+            _state.update {
+                it.copy(folderPinPrompt = FolderPinPrompt(folder.key, folder.name, FolderPinMode.UNLOCK))
+            }
+            return
+        }
+        openFolderDetail(folder.key, folder.name)
+    }
+
+    private fun openFolderDetail(folderKey: Long, folderName: String) {
         _state.update { s ->
             s.copy(
-                folderOpen = FolderRoute(folder.key, folder.name),
-                folderVideos = VideoSorter.sort(VideoFolderGrouper.videosIn(s.videos, folder.key), s.sort),
+                folderOpen = FolderRoute(folderKey, folderName),
+                folderVideos = VideoSorter.sort(VideoFolderGrouper.videosIn(allVideos, folderKey), s.sort),
                 selectionMode = false,
                 selectedVideoIds = emptySet(),
             )
         }
     }
 
+    /** 关闭目录详情并重新上锁本次会话解锁过的目录。 */
     fun closeFolder() {
-        _state.update {
-            it.copy(
-                folderOpen = null,
-                folderVideos = emptyList(),
-                selectionMode = false,
-                selectedVideoIds = emptySet(),
+        _state.update { s ->
+            rebuildLibrary(
+                s.copy(
+                    folderOpen = null,
+                    folderVideos = emptyList(),
+                    selectionMode = false,
+                    selectedVideoIds = emptySet(),
+                    unlockedFolderKeys = emptySet(),
+                ),
+                allVideos,
             )
         }
     }
@@ -224,11 +273,114 @@ class VideoViewModel(
             s.copy(
                 sort = sort,
                 folderVideos = s.folderOpen?.let { route ->
-                    VideoSorter.sort(VideoFolderGrouper.videosIn(s.videos, route.folderKey), sort)
+                    VideoSorter.sort(VideoFolderGrouper.videosIn(allVideos, route.folderKey), sort)
                 } ?: emptyList(),
             )
         }
         runCatching { preferences.saveSort(sort) }
+    }
+
+    // ---------- 目录单独加锁（PIN） ----------
+
+    /** 关闭目录访问密码对话框；不改变解锁状态。 */
+    fun cancelFolderPin() {
+        if (_state.value.folderPinPrompt == null) return
+        _state.update { it.copy(folderPinPrompt = null) }
+    }
+
+    /** 为当前打开的目录设置访问密码：仅在目录详情内、且该目录尚未加锁时弹窗。 */
+    fun requestSetFolderPin() {
+        val s = _state.value
+        val route = s.folderOpen ?: return
+        if (route.folderKey in s.lockedFolderKeys) return
+        _state.update {
+            it.copy(folderPinPrompt = FolderPinPrompt(route.folderKey, route.name, FolderPinMode.SET_LOCK))
+        }
+    }
+
+    /**
+     * 提交目录访问密码。
+     * - 解锁模式：校验通过后把目录记入本次会话已解锁并进入目录详情，密码错误时在对话框内提示；
+     * - 设锁模式：要求 4 位数字且 [confirmPin] 与 [pin] 一致，保存新盐摘要并保持本次会话解锁。
+     */
+    fun submitFolderPin(pin: String, confirmPin: String = pin) {
+        val prompt = _state.value.folderPinPrompt ?: return
+        when (prompt.mode) {
+            FolderPinMode.UNLOCK -> submitUnlockPin(prompt, pin)
+            FolderPinMode.SET_LOCK -> submitSetFolderPin(prompt, pin, confirmPin)
+        }
+    }
+
+    private fun submitUnlockPin(prompt: FolderPinPrompt, pin: String) {
+        val record = folderLocks[prompt.folderKey]
+        if (record != null && !FolderLockPolicy.verify(pin, record)) {
+            updateFolderPinError(prompt, ERROR_FOLDER_PIN_WRONG)
+            return
+        }
+        _state.update { s ->
+            rebuildLibrary(
+                s.copy(
+                    folderPinPrompt = null,
+                    unlockedFolderKeys = if (record != null) s.unlockedFolderKeys + prompt.folderKey else s.unlockedFolderKeys,
+                ),
+                allVideos,
+            )
+        }
+        openFolderDetail(prompt.folderKey, prompt.folderName)
+    }
+
+    private fun submitSetFolderPin(prompt: FolderPinPrompt, pin: String, confirmPin: String) {
+        if (!FolderLockPolicy.isValidPin(pin)) {
+            updateFolderPinError(prompt, ERROR_FOLDER_PIN_FORMAT)
+            return
+        }
+        if (pin != confirmPin) {
+            updateFolderPinError(prompt, ERROR_FOLDER_PIN_MISMATCH)
+            return
+        }
+        val record = FolderLockPolicy.create(pin)
+        if (record == null) {
+            updateFolderPinError(prompt, ERROR_FOLDER_PIN_FORMAT)
+            return
+        }
+        folderLocks[prompt.folderKey] = record
+        runCatching { preferences.saveFolderLocks(folderLocks.toMap()) }
+        _state.update { s ->
+            s.copy(
+                folderPinPrompt = null,
+                lockedFolderKeys = folderLocks.keys.toSet(),
+                unlockedFolderKeys = s.unlockedFolderKeys + prompt.folderKey,
+            )
+        }
+    }
+
+    private fun updateFolderPinError(prompt: FolderPinPrompt, message: String) {
+        _state.update { s ->
+            val current = s.folderPinPrompt
+            if (current == null || current.folderKey != prompt.folderKey || current.mode != prompt.mode) {
+                s
+            } else {
+                s.copy(folderPinPrompt = prompt.copy(error = message))
+            }
+        }
+    }
+
+    /** 解除当前打开目录的加锁并清除密码记录；目录必须先处于已解锁状态（不能绕过密码直接解除）。 */
+    fun removeFolderLock() {
+        val s = _state.value
+        val route = s.folderOpen ?: return
+        if (route.folderKey !in s.lockedFolderKeys || route.folderKey !in s.unlockedFolderKeys) return
+        folderLocks.remove(route.folderKey)
+        runCatching { preferences.saveFolderLocks(folderLocks.toMap()) }
+        _state.update { current ->
+            rebuildLibrary(
+                current.copy(
+                    lockedFolderKeys = folderLocks.keys.toSet(),
+                    unlockedFolderKeys = current.unlockedFolderKeys - route.folderKey,
+                ),
+                allVideos,
+            )
+        }
     }
 
     /** 关闭首次进入播放器的手势引导层并记住已读状态。 */
@@ -436,21 +588,17 @@ class VideoViewModel(
         val current = _state.value
         val history = current.history.filterNot { it.videoId in deleteIds }
         if (history.size != current.history.size) runCatching { preferences.saveHistory(history) }
+        allVideos = allVideos.filterNot { it.id in deleteIds }
         _state.update { s ->
-            val remaining = s.videos.filterNot { it.id in deleteIds }
-            s.copy(
-                videos = remaining,
-                sections = VideoTimeline.group(remaining, zone, clock()),
-                folders = VideoFolderGrouper.group(remaining),
-                history = history,
-                recent = recentOf(remaining, history),
-                folderVideos = s.folderOpen?.let { route ->
-                    VideoSorter.sort(VideoFolderGrouper.videosIn(remaining, route.folderKey), s.sort)
-                } ?: emptyList(),
-                selectionMode = false,
-                selectedVideoIds = emptySet(),
-                deleteConfirmIds = null,
-                renameTarget = s.renameTarget?.takeIf { it.videoId !in deleteIds },
+            rebuildLibrary(
+                s.copy(
+                    history = history,
+                    selectionMode = false,
+                    selectedVideoIds = emptySet(),
+                    deleteConfirmIds = null,
+                    renameTarget = s.renameTarget?.takeIf { it.videoId !in deleteIds },
+                ),
+                allVideos,
             )
         }
     }
@@ -463,10 +611,10 @@ class VideoViewModel(
             if (entry.videoId == videoId) entry.copy(title = newTitle) else entry
         }
         if (history != current.history) runCatching { preferences.saveHistory(history) }
+        allVideos = allVideos.map { video ->
+            if (video.id == videoId) video.copy(displayName = newDisplayName, title = newTitle) else video
+        }
         _state.update { s ->
-            val remaining = s.videos.map { video ->
-                if (video.id == videoId) video.copy(displayName = newDisplayName, title = newTitle) else video
-            }
             val route = s.player
             val updatedPlayer = if (route != null && route.queue.any { it.id == videoId }) {
                 route.copy(
@@ -477,20 +625,16 @@ class VideoViewModel(
             } else {
                 route
             }
-            s.copy(
-                videos = remaining,
-                sections = VideoTimeline.group(remaining, zone, clock()),
-                folders = VideoFolderGrouper.group(remaining),
-                history = history,
-                recent = recentOf(remaining, history),
-                folderVideos = s.folderOpen?.let { folder ->
-                    VideoSorter.sort(VideoFolderGrouper.videosIn(remaining, folder.folderKey), s.sort)
-                } ?: emptyList(),
-                selectionMode = false,
-                selectedVideoIds = emptySet(),
-                renameTarget = null,
-                renameError = null,
-                player = updatedPlayer,
+            rebuildLibrary(
+                s.copy(
+                    history = history,
+                    selectionMode = false,
+                    selectedVideoIds = emptySet(),
+                    renameTarget = null,
+                    renameError = null,
+                    player = updatedPlayer,
+                ),
+                allVideos,
             )
         }
     }
@@ -1095,6 +1239,9 @@ class VideoViewModel(
         const val ERROR_DELETE_FAILED = "删除视频失败，请稍后重试"
         const val ERROR_RENAME_FAILED = "重命名失败，请稍后重试"
         const val ERROR_RENAME_DUPLICATE = "同一目录下已有同名视频"
+        const val ERROR_FOLDER_PIN_WRONG = "密码错误，请重试"
+        const val ERROR_FOLDER_PIN_FORMAT = "请输入 4 位数字密码"
+        const val ERROR_FOLDER_PIN_MISMATCH = "两次输入的密码不一致"
 
         /** 播放位置每变化至少 1 秒才写一次历史。 */
         const val PERSIST_STEP_MS = 1_000L

@@ -231,6 +231,10 @@ private fun VideoContent(
                             onRenameSelected = viewModel::renameSelectedVideo,
                             onSubmitRename = viewModel::submitRename,
                             onCancelRename = viewModel::cancelRename,
+                            onRequestSetFolderPin = viewModel::requestSetFolderPin,
+                            onRemoveFolderLock = viewModel::removeFolderLock,
+                            onSubmitFolderPin = viewModel::submitFolderPin,
+                            onCancelFolderPin = viewModel::cancelFolderPin,
                             onPlay = viewModel::openPlayer,
                         )
                     }

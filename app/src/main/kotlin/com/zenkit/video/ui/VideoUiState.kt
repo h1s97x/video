@@ -29,6 +29,17 @@ enum class VideoTab(val label: String) {
 /** 已打开的目录详情。 */
 data class FolderRoute(val folderKey: Long, val name: String)
 
+/** 目录访问密码对话框模式：解锁已加锁的目录，或为当前打开的目录设置新密码。 */
+enum class FolderPinMode { UNLOCK, SET_LOCK }
+
+/** 目录访问密码对话框状态：目标目录、模式与校验失败提示。 */
+data class FolderPinPrompt(
+    val folderKey: Long,
+    val folderName: String,
+    val mode: FolderPinMode,
+    val error: String? = null,
+)
+
 /** 最近播放列表的一项：视频 + 对应的播放记录。 */
 data class RecentItem(val video: VideoItem, val entry: HistoryEntry)
 
@@ -134,11 +145,21 @@ data class VideoUiState(
     val deleteConfirmIds: List<Long>? = null,
     /** 非 null 时等待界面启动系统确认弹窗，并在结果返回后回调 ViewModel。 */
     val pendingEdit: PendingVideoEdit? = null,
+    /** 已设置访问密码的目录 key 集合（重启应用后仍保持）。 */
+    val lockedFolderKeys: Set<Long> = emptySet(),
+    /** 本次会话内已解锁的目录 key 集合；退出目录、切换页签或重启应用后重新上锁。 */
+    val unlockedFolderKeys: Set<Long> = emptySet(),
+    /** 非 null 时显示目录访问密码对话框。 */
+    val folderPinPrompt: FolderPinPrompt? = null,
     /** 首次进入播放器时显示手势引导层，点按「知道了」或返回键后不再显示。 */
     val showGestureGuide: Boolean = false,
     val player: PlayerRoute? = null,
     val error: String? = null,
 ) {
+    /** 当前仍处于上锁状态（内容需要隐藏、点按需输入密码）的目录 key：已加锁且本次会话未解锁。 */
+    val hiddenFolderKeys: Set<Long>
+        get() = lockedFolderKeys - unlockedFolderKeys
+
     /** 搜索框有内容时的结果（按标题 / 文件名 / 目录 / 路径多关键词匹配）；空关键词返回空列表。 */
     val searchResults: List<VideoItem>
         get() = if (query.isBlank()) emptyList() else VideoSearch.filter(videos, query)

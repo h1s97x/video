@@ -1,5 +1,6 @@
 package com.zenkit.video.ui
 
+import com.zenkit.video.domain.FolderLockPolicy
 import com.zenkit.video.domain.VideoEditOutcome
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoPreferences
@@ -95,6 +96,9 @@ class VideoViewModelTest {
         var subtitleBackground: SubtitleBackground = SubtitleBackground.DEFAULT
         var subtitleOutline: SubtitleOutline = SubtitleOutline.DEFAULT
         var gestureGuideSeen: Boolean = false
+        var folderLocks: Map<Long, String> = emptyMap()
+        var saveFolderLocksCount: Int = 0
+        var failSaveFolderLocks: Boolean = false
         val pickedSubtitles = mutableMapOf<Long, SubtitleFile>()
         var savePickedSubtitleCount: Int = 0
         var failSavePickedSubtitle: Boolean = false
@@ -177,6 +181,14 @@ class VideoViewModelTest {
             savePickedSubtitleCount++
             if (failSavePickedSubtitle) throw IllegalStateException("disk full")
             if (file == null) pickedSubtitles.remove(videoId) else pickedSubtitles[videoId] = file
+        }
+
+        override fun loadFolderLocks(): Map<Long, String> = folderLocks
+
+        override fun saveFolderLocks(locks: Map<Long, String>) {
+            if (failSaveFolderLocks) throw IllegalStateException("disk full")
+            folderLocks = locks.toMap()
+            saveFolderLocksCount++
         }
     }
 
@@ -372,6 +384,7 @@ class VideoViewModelTest {
         subtitleOutline: SubtitleOutline = SubtitleOutline.DEFAULT,
         gestureGuideSeen: Boolean = false,
         pickedSubtitles: Map<Long, SubtitleFile> = emptyMap(),
+        folderLocks: Map<Long, String> = emptyMap(),
         clock: () -> Long = { 1_700_000_500_000L },
     ): Env {
         val repo = FakeRepository().apply { this.videos = videos }
@@ -387,6 +400,7 @@ class VideoViewModelTest {
             this.subtitleOutline = subtitleOutline
             this.gestureGuideSeen = gestureGuideSeen
             this.pickedSubtitles.putAll(pickedSubtitles)
+            this.folderLocks = folderLocks
         }
         val player = FakePlayer()
         val vm = VideoViewModel(
@@ -2514,5 +2528,298 @@ class VideoViewModelTest {
         assertNull(env.vm.state.value.renameTarget)
         env.vm.submitRename("新名字")
         assertTrue(env.repo.renameRequests.isEmpty())
+    }
+
+    // ---------- 目录单独加锁（PIN） ----------
+
+    @Test
+    fun lockedFolderHiddenFromLibraryViewsButKeptInFolders() {
+        val record = assertNotNull(FolderLockPolicy.create("1234", salt = "salt1"))
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+            history = listOf(historyEntry(1, 10_000)),
+            folderLocks = mapOf(100L to record),
+        )
+        env.vm.refresh()
+        val s = env.vm.state.value
+        assertEquals(setOf(100L), s.lockedFolderKeys)
+        assertTrue(s.unlockedFolderKeys.isEmpty())
+        assertEquals(setOf(100L), s.hiddenFolderKeys)
+        // 全部 / 最近 / 播放队列都看不到已加锁目录的视频
+        assertEquals(listOf(2L), s.videos.map { it.id })
+        assertTrue(s.sections.flatMap { it.items }.none { it.id == 1L })
+        assertTrue(s.recent.none { it.video.id == 1L })
+        assertTrue(s.timelineQueue.none { it.id == 1L })
+        assertTrue(s.libraryQueue.none { it.id == 1L })
+        // 目录页签仍保留已加锁目录，数量摘要保持真实
+        assertEquals(setOf(100L, 200L), s.folders.map { it.key }.toSet())
+        assertEquals(1, s.folders.first { it.key == 100L }.count)
+
+        // 搜索也搜不到已加锁目录的视频
+        env.vm.toggleSearch()
+        env.vm.setQuery("视频")
+        assertEquals(listOf(2L), env.vm.state.value.searchResults.map { it.id })
+    }
+
+    @Test
+    fun openLockedFolderPromptsForPinAndWrongPinShowsError() {
+        val record = assertNotNull(FolderLockPolicy.create("1234", salt = "salt1"))
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+            folderLocks = mapOf(100L to record),
+        )
+        env.vm.refresh()
+        val folder = env.vm.state.value.folders.first { it.key == 100L }
+
+        env.vm.openFolder(folder)
+        val prompt = assertNotNull(env.vm.state.value.folderPinPrompt)
+        assertEquals(100L, prompt.folderKey)
+        assertEquals("相机", prompt.folderName)
+        assertEquals(FolderPinMode.UNLOCK, prompt.mode)
+        assertNull(prompt.error)
+        assertNull(env.vm.state.value.folderOpen)
+        assertTrue(env.vm.state.value.folderVideos.isEmpty())
+
+        // 错误密码 / 非法格式：留在对话框并提示，不进入目录
+        env.vm.submitFolderPin("0000")
+        assertEquals(VideoViewModel.ERROR_FOLDER_PIN_WRONG, env.vm.state.value.folderPinPrompt?.error)
+        assertNull(env.vm.state.value.folderOpen)
+        env.vm.submitFolderPin("12ab")
+        assertEquals(VideoViewModel.ERROR_FOLDER_PIN_WRONG, env.vm.state.value.folderPinPrompt?.error)
+        assertTrue(env.vm.state.value.unlockedFolderKeys.isEmpty())
+        assertTrue(env.vm.state.value.videos.none { it.id == 1L })
+
+        // 正确密码：关闭对话框、打开目录、本次会话解锁并恢复在视频库中可见
+        env.vm.submitFolderPin("1234")
+        val unlocked = env.vm.state.value
+        assertNull(unlocked.folderPinPrompt)
+        assertEquals(100L, unlocked.folderOpen?.folderKey)
+        assertEquals(listOf(1L), unlocked.folderVideos.map { it.id })
+        assertEquals(setOf(100L), unlocked.unlockedFolderKeys)
+        assertTrue(unlocked.hiddenFolderKeys.isEmpty())
+        assertEquals(setOf(1L, 2L), unlocked.videos.map { it.id }.toSet())
+        assertTrue(unlocked.libraryQueue.any { it.id == 1L })
+        // 解锁不写持久化记录
+        assertEquals(0, env.prefs.saveFolderLocksCount)
+    }
+
+    @Test
+    fun folderUnlockIsSessionOnlyAndRelocksAfterLeaving() {
+        val record = assertNotNull(FolderLockPolicy.create("1234", salt = "salt1"))
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+            folderLocks = mapOf(100L to record),
+        )
+        env.vm.refresh()
+        val folder = env.vm.state.value.folders.first { it.key == 100L }
+
+        // 解锁后关闭目录：重新上锁
+        env.vm.openFolder(folder)
+        env.vm.submitFolderPin("1234")
+        env.vm.closeFolder()
+        var s = env.vm.state.value
+        assertNull(s.folderOpen)
+        assertTrue(s.unlockedFolderKeys.isEmpty())
+        assertEquals(setOf(100L), s.hiddenFolderKeys)
+        assertEquals(listOf(2L), s.videos.map { it.id })
+        assertEquals(setOf(100L), s.lockedFolderKeys)
+
+        // 再次打开仍需输入密码
+        env.vm.openFolder(folder)
+        assertEquals(FolderPinMode.UNLOCK, env.vm.state.value.folderPinPrompt?.mode)
+        env.vm.submitFolderPin("1234")
+        assertNotNull(env.vm.state.value.folderOpen)
+        // 切页签也会重新上锁
+        env.vm.selectTab(VideoTab.RECENT)
+        s = env.vm.state.value
+        assertNull(s.folderOpen)
+        assertTrue(s.unlockedFolderKeys.isEmpty())
+        assertEquals(listOf(2L), s.videos.map { it.id })
+        assertTrue(s.recent.none { it.video.id == 1L })
+
+        // 取消对话框：不进入、不解锁
+        env.vm.openFolder(folder)
+        env.vm.cancelFolderPin()
+        assertNull(env.vm.state.value.folderPinPrompt)
+        assertNull(env.vm.state.value.folderOpen)
+        assertTrue(env.vm.state.value.unlockedFolderKeys.isEmpty())
+        // 没有对话框时提交 / 取消都是空操作
+        env.vm.submitFolderPin("1234")
+        env.vm.cancelFolderPin()
+        assertNull(env.vm.state.value.folderOpen)
+    }
+
+    @Test
+    fun settingFolderPinValidatesInputPersistsRecordAndKeepsSessionUnlocked() {
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+        )
+        env.vm.refresh()
+        val folder = env.vm.state.value.folders.first { it.key == 100L }
+
+        // 不在目录详情时忽略
+        env.vm.requestSetFolderPin()
+        assertNull(env.vm.state.value.folderPinPrompt)
+
+        env.vm.openFolder(folder)
+        env.vm.requestSetFolderPin()
+        val prompt = assertNotNull(env.vm.state.value.folderPinPrompt)
+        assertEquals(100L, prompt.folderKey)
+        assertEquals("相机", prompt.folderName)
+        assertEquals(FolderPinMode.SET_LOCK, prompt.mode)
+        assertNull(prompt.error)
+
+        // 格式不符
+        env.vm.submitFolderPin("12", "12")
+        assertEquals(VideoViewModel.ERROR_FOLDER_PIN_FORMAT, env.vm.state.value.folderPinPrompt?.error)
+        env.vm.submitFolderPin("12ab", "12ab")
+        assertEquals(VideoViewModel.ERROR_FOLDER_PIN_FORMAT, env.vm.state.value.folderPinPrompt?.error)
+        // 两次输入不一致
+        env.vm.submitFolderPin("1234", "5678")
+        assertEquals(VideoViewModel.ERROR_FOLDER_PIN_MISMATCH, env.vm.state.value.folderPinPrompt?.error)
+        assertTrue(env.prefs.folderLocks.isEmpty())
+        assertEquals(0, env.prefs.saveFolderLocksCount)
+        assertTrue(env.vm.state.value.lockedFolderKeys.isEmpty())
+
+        // 成功设置：保存加盐摘要（不含明文），当前会话保持解锁
+        env.vm.submitFolderPin("1234", "1234")
+        val s = env.vm.state.value
+        assertNull(s.folderPinPrompt)
+        assertEquals(setOf(100L), s.lockedFolderKeys)
+        assertEquals(setOf(100L), s.unlockedFolderKeys)
+        assertEquals(1, env.prefs.saveFolderLocksCount)
+        val saved = env.prefs.folderLocks.getValue(100L)
+        assertTrue(FolderLockPolicy.verify("1234", saved))
+        assertFalse(saved.contains("1234"))
+        assertFalse(env.prefs.folderLocks.containsKey(200L))
+        assertEquals(100L, s.folderOpen?.folderKey)
+        assertEquals(listOf(1L), s.folderVideos.map { it.id })
+        assertTrue(s.hiddenFolderKeys.isEmpty())
+        assertEquals(setOf(1L, 2L), s.videos.map { it.id }.toSet())
+
+        // 已加锁目录不能再次弹设锁对话框（需在解锁态先解除加锁）
+        env.vm.requestSetFolderPin()
+        assertNull(env.vm.state.value.folderPinPrompt)
+
+        // 模拟重启：新实例加载持久化记录后立即上锁
+        val restarted = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+            folderLocks = env.prefs.folderLocks,
+        )
+        assertEquals(setOf(100L), restarted.vm.state.value.lockedFolderKeys)
+        restarted.vm.refresh()
+        assertEquals(listOf(2L), restarted.vm.state.value.videos.map { it.id })
+        val lockedFolder = restarted.vm.state.value.folders.first { it.key == 100L }
+        restarted.vm.openFolder(lockedFolder)
+        assertEquals(FolderPinMode.UNLOCK, restarted.vm.state.value.folderPinPrompt?.mode)
+        restarted.vm.submitFolderPin("1234")
+        assertEquals(listOf(1L), restarted.vm.state.value.folderVideos.map { it.id })
+    }
+
+    @Test
+    fun removeFolderLockRequiresUnlockedSessionClearsRecordAndToleratesSaveFailure() {
+        val record = assertNotNull(FolderLockPolicy.create("1234", salt = "salt1"))
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+            folderLocks = mapOf(100L to record),
+        )
+        env.vm.refresh()
+        val folder = env.vm.state.value.folders.first { it.key == 100L }
+
+        // 不在目录详情时忽略
+        env.vm.removeFolderLock()
+        assertEquals(setOf(100L), env.vm.state.value.lockedFolderKeys)
+        assertEquals(mapOf(100L to record), env.prefs.folderLocks)
+        assertEquals(0, env.prefs.saveFolderLocksCount)
+
+        // 解锁并打开目录后解除加锁：清除记录并持久化
+        env.vm.openFolder(folder)
+        env.vm.submitFolderPin("1234")
+        env.vm.removeFolderLock()
+        val s = env.vm.state.value
+        assertEquals(100L, s.folderOpen?.folderKey)
+        assertTrue(s.lockedFolderKeys.isEmpty())
+        assertTrue(s.unlockedFolderKeys.isEmpty())
+        assertTrue(env.prefs.folderLocks.isEmpty())
+        assertEquals(1, env.prefs.saveFolderLocksCount)
+        assertTrue(s.videos.any { it.id == 1L })
+        env.vm.closeFolder()
+        assertTrue(env.vm.state.value.videos.any { it.id == 1L })
+        assertTrue(env.vm.state.value.lockedFolderKeys.isEmpty())
+
+        // 解除后可重新设置密码；持久化抛异常不影响内存态
+        env.vm.openFolder(folder)
+        env.vm.requestSetFolderPin()
+        assertEquals(FolderPinMode.SET_LOCK, env.vm.state.value.folderPinPrompt?.mode)
+        env.prefs.failSaveFolderLocks = true
+        env.vm.submitFolderPin("4321", "4321")
+        assertNull(env.vm.state.value.folderPinPrompt)
+        assertEquals(setOf(100L), env.vm.state.value.lockedFolderKeys)
+        assertEquals(setOf(100L), env.vm.state.value.unlockedFolderKeys)
+        assertTrue(env.prefs.folderLocks.isEmpty())
+    }
+
+    @Test
+    fun lockedFolderStaysHiddenAcrossRenameRefreshAndDelete() {
+        val record = assertNotNull(FolderLockPolicy.create("1234", salt = "salt1"))
+        val env = newEnv(
+            videos = listOf(
+                sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+                sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            ),
+            history = listOf(historyEntry(1, 10_000), historyEntry(2, 20_000)),
+            folderLocks = mapOf(100L to record),
+        )
+        env.vm.refresh()
+
+        // 重命名未加锁目录的视频：加锁目录仍隐藏
+        env.vm.startRename(2L)
+        env.vm.submitRename("新名字")
+        env.vm.onEditConfirmationResult(true)
+        var s = env.vm.state.value
+        assertEquals(listOf(2L), s.videos.map { it.id })
+        assertEquals("新名字.mp4", s.videos.first().displayName)
+        assertEquals(setOf(100L), s.hiddenFolderKeys)
+        assertEquals(listOf(2L), s.recent.map { it.video.id })
+
+        // 刷新扫描到新目录：加锁目录仍隐藏
+        env.repo.videos = listOf(
+            sampleVideo(1, bucketId = 100L, bucketName = "Camera"),
+            sampleVideo(2, bucketId = 200L, bucketName = "WeChat"),
+            sampleVideo(3, bucketId = 300L, bucketName = "Movies"),
+        )
+        env.vm.refresh()
+        s = env.vm.state.value
+        assertEquals(setOf(2L, 3L), s.videos.map { it.id }.toSet())
+        assertEquals(setOf(100L, 200L, 300L), s.folders.map { it.key }.toSet())
+        assertTrue(s.recent.none { it.video.id == 1L })
+        assertEquals(setOf(100L), s.lockedFolderKeys)
+
+        // 删除未加锁目录的视频后加锁目录仍隐藏（被删空的目录不再出现在目录列表）
+        env.vm.requestDeleteVideos(listOf(2L))
+        env.vm.confirmDelete()
+        s = env.vm.state.value
+        assertEquals(listOf(3L), s.videos.map { it.id })
+        assertEquals(setOf(100L, 300L), s.folders.map { it.key }.toSet())
+        assertTrue(s.recent.none { it.video.id == 1L })
+        assertEquals(setOf(100L), s.hiddenFolderKeys)
     }
 }

@@ -1,6 +1,7 @@
 package com.zenkit.video.data
 
 import android.content.Context
+import com.zenkit.video.domain.FolderLockPolicy
 import com.zenkit.video.domain.VideoPreferences
 import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.playback.HistoryCodec
@@ -15,7 +16,7 @@ import com.zenkit.video.domain.subtitle.SubtitleOutline
 import com.zenkit.video.domain.subtitle.SubtitlePickCodec
 import com.zenkit.video.domain.subtitle.SubtitleTextColor
 
-/** 播放历史、倍速、循环模式、画面缩放、视频库排序、字幕样式、手动选择的字幕与手势引导标记的 SharedPreferences 持久化。 */
+/** 播放历史、倍速、循环模式、画面缩放、视频库排序、字幕样式、手动选择的字幕、手势引导标记与目录加锁记录的 SharedPreferences 持久化。 */
 class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -106,6 +107,19 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         editor.apply()
     }
 
+    override fun loadFolderLocks(): Map<Long, String> =
+        FolderLockPolicy.decode(prefs.getString(KEY_FOLDER_LOCKS, null))
+
+    override fun saveFolderLocks(locks: Map<Long, String>) {
+        val editor = prefs.edit()
+        if (locks.isEmpty()) {
+            editor.remove(KEY_FOLDER_LOCKS)
+        } else {
+            editor.putString(KEY_FOLDER_LOCKS, FolderLockPolicy.encode(locks))
+        }
+        editor.apply()
+    }
+
     /** 每个视频一条记忆：key 前缀 + MediaStore 视频 id。 */
     private fun pickedKey(videoId: Long): String = "$KEY_PICKED_SUBTITLE_PREFIX$videoId"
 
@@ -124,5 +138,8 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
 
         /** 手动选择的字幕（SAF）按视频 id 分 key 存放，前缀后接视频 id。 */
         const val KEY_PICKED_SUBTITLE_PREFIX = "picked_subtitle_"
+
+        /** 目录单独加锁的密码记录（整份编码为一个字符串）。 */
+        const val KEY_FOLDER_LOCKS = "folder_locks"
     }
 }
