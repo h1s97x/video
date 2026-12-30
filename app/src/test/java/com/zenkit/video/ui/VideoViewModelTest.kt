@@ -1,7 +1,9 @@
 package com.zenkit.video.ui
 
+import com.zenkit.video.domain.VideoEditOutcome
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoPreferences
+import com.zenkit.video.domain.VideoRename
 import com.zenkit.video.domain.VideoRepository
 import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.playback.HistoryEntry
@@ -43,6 +45,15 @@ class VideoViewModelTest {
         var subtitles: Map<Long, List<SubtitleFile>> = emptyMap()
         var subtitleTexts: Map<String, String?> = emptyMap()
         var loadCount: Int = 0
+        var deleteOutcome: VideoEditOutcome = VideoEditOutcome.Completed
+        var renameOutcome: VideoEditOutcome = VideoEditOutcome.Completed
+        var applyRenameResult: Boolean = true
+        var throwOnDelete: Boolean = false
+        var throwOnRename: Boolean = false
+        var throwOnApplyRename: Boolean = false
+        val deleteRequests = mutableListOf<List<Long>>()
+        val renameRequests = mutableListOf<Pair<Long, String>>()
+        val applyRenameRequests = mutableListOf<Pair<Long, String>>()
 
         override fun loadVideos(): List<VideoItem> {
             loadCount++
@@ -53,6 +64,24 @@ class VideoViewModelTest {
         override fun findSidecarSubtitles(video: VideoItem): List<SubtitleFile> = subtitles[video.id].orEmpty()
 
         override fun loadSubtitleText(uri: String): String? = subtitleTexts[uri]
+
+        override fun requestDeleteVideos(ids: List<Long>): VideoEditOutcome {
+            deleteRequests += ids
+            if (throwOnDelete) throw IllegalStateException("boom")
+            return deleteOutcome
+        }
+
+        override fun requestRenameVideo(id: Long, newDisplayName: String): VideoEditOutcome {
+            renameRequests += id to newDisplayName
+            if (throwOnRename) throw IllegalStateException("boom")
+            return renameOutcome
+        }
+
+        override fun applyRename(id: Long, newDisplayName: String): Boolean {
+            applyRenameRequests += id to newDisplayName
+            if (throwOnApplyRename) throw IllegalStateException("boom")
+            return applyRenameResult
+        }
     }
 
     private class FakePreferences : VideoPreferences {
@@ -1953,5 +1982,364 @@ class VideoViewModelTest {
         env.vm.closePlayer()
         env.vm.openPlayer(env.vm.state.value.libraryQueue, 2L)
         assertEquals(20_000L, env.vm.state.value.player?.resumeFromMs)
+    }
+
+    // ---------- 视频库管理：多选 / 删除 / 重命名 ----------
+
+    @Test
+    fun selectionModeTogglesSelectAllAndExits() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2), sampleVideo(3)))
+        env.vm.refresh()
+
+        // 顶栏管理按钮进入待选：不选中任何视频
+        env.vm.enterSelectionMode()
+        assertTrue(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+
+        // 不在多选态时直接点选会自动进入多选
+        env.vm.exitSelectionMode()
+        env.vm.toggleVideoSelection(1L)
+        assertTrue(env.vm.state.value.selectionMode)
+        assertEquals(setOf(1L), env.vm.state.value.selectedVideoIds)
+
+        env.vm.toggleVideoSelection(2L)
+        assertEquals(setOf(1L, 2L), env.vm.state.value.selectedVideoIds)
+        env.vm.toggleVideoSelection(1L)
+        assertEquals(setOf(2L), env.vm.state.value.selectedVideoIds)
+
+        // 不存在的视频忽略
+        env.vm.toggleVideoSelection(99L)
+        assertEquals(setOf(2L), env.vm.state.value.selectedVideoIds)
+
+        // 全选 / 取消全选当前页面候选
+        env.vm.toggleSelectAll()
+        assertEquals(setOf(1L, 2L, 3L), env.vm.state.value.selectedVideoIds)
+        assertTrue(env.vm.state.value.allSelectableSelected)
+        env.vm.toggleSelectAll()
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+        assertFalse(env.vm.state.value.allSelectableSelected)
+
+        // 全部取消后仍保持多选态，退出才关闭
+        assertTrue(env.vm.state.value.selectionMode)
+        env.vm.exitSelectionMode()
+        assertFalse(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+
+        // 长按进入并同时选中该视频
+        env.vm.enterSelectionMode(2L)
+        assertEquals(setOf(2L), env.vm.state.value.selectedVideoIds)
+        // 不存在的长按目标忽略
+        env.vm.exitSelectionMode()
+        env.vm.enterSelectionMode(99L)
+        assertFalse(env.vm.state.value.selectionMode)
+    }
+
+    @Test
+    fun navigationResetsSelectionMode() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.selectTab(VideoTab.RECENT)
+        assertFalse(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+
+        env.vm.selectTab(VideoTab.ALL)
+        env.vm.enterSelectionMode(1L)
+        env.vm.toggleSearch()
+        assertFalse(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.setQuery("视频")
+        assertFalse(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.closeSearch()
+        assertFalse(env.vm.state.value.selectionMode)
+
+        env.vm.openFolder(env.vm.state.value.folders.first())
+        env.vm.enterSelectionMode(1L)
+        env.vm.closeFolder()
+        assertFalse(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.refresh()
+        assertFalse(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+    }
+
+    @Test
+    fun deleteCompletedRemovesVideosHistoryAndSelection() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2), sampleVideo(3)),
+            history = listOf(
+                historyEntry(1, 10_000L),
+                historyEntry(2, 20_000L, playedAtMs = baseSec * 1000L + 1_000L),
+                historyEntry(3, 30_000L, playedAtMs = baseSec * 1000L + 2_000L),
+            ),
+        )
+        env.vm.refresh()
+        env.vm.enterSelectionMode(1L)
+        env.vm.toggleVideoSelection(2L)
+        env.vm.requestDeleteSelected()
+        assertEquals(setOf(1L, 2L), env.vm.state.value.deleteConfirmIds?.toSet())
+
+        val savesBefore = env.prefs.saveHistoryCount
+        env.vm.confirmDelete()
+        assertNull(env.vm.state.value.deleteConfirmIds)
+        assertEquals(listOf(setOf(1L, 2L)), env.repo.deleteRequests.map { it.toSet() })
+        assertEquals(listOf(3L), env.vm.state.value.videos.map { it.id })
+        assertEquals(listOf(3L), env.vm.state.value.history.map { it.videoId })
+        assertEquals(listOf(3L), env.vm.state.value.recent.map { it.video.id })
+        assertEquals(listOf(3L), env.prefs.history.map { it.videoId })
+        assertEquals(savesBefore + 1, env.prefs.saveHistoryCount)
+        assertFalse(env.vm.state.value.selectionMode)
+        assertTrue(env.vm.state.value.selectedVideoIds.isEmpty())
+    }
+
+    @Test
+    fun deletingPlayingVideoClosesPlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        assertNotNull(env.vm.state.value.player)
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.requestDeleteSelected()
+        env.vm.confirmDelete()
+        assertNull(env.vm.state.value.player)
+        assertTrue("stop" in env.player.calls)
+        assertEquals(listOf(2L), env.vm.state.value.videos.map { it.id })
+    }
+
+    @Test
+    fun deleteConfirmationRequiredWaitsForSystemResult() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+        env.repo.deleteOutcome = VideoEditOutcome.ConfirmationRequired("delete-token")
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.requestDeleteSelected()
+        env.vm.confirmDelete()
+
+        val pending = env.vm.state.value.pendingEdit
+        assertTrue(pending is PendingVideoEdit.Delete)
+        assertEquals("delete-token", pending.token)
+        assertEquals(listOf(1L), pending.ids)
+        // 系统确认前不修改本地列表
+        assertEquals(listOf(1L, 2L), env.vm.state.value.videos.map { it.id })
+
+        // 用户拒绝：清掉 pending，视频保持原样
+        env.vm.onEditConfirmationResult(false)
+        assertNull(env.vm.state.value.pendingEdit)
+        assertEquals(listOf(1L, 2L), env.vm.state.value.videos.map { it.id })
+        assertTrue(env.vm.state.value.selectedVideoIds.contains(1L))
+
+        // 用户同意：系统已完成删除，本地同步移除
+        env.vm.requestDeleteSelected()
+        env.vm.confirmDelete()
+        assertNotNull(env.vm.state.value.pendingEdit)
+        env.vm.onEditConfirmationResult(true)
+        assertNull(env.vm.state.value.pendingEdit)
+        assertEquals(listOf(2L), env.vm.state.value.videos.map { it.id })
+        assertFalse(env.vm.state.value.selectionMode)
+    }
+
+    @Test
+    fun deleteFailedOrThrownSurfacesErrorAndKeepsVideos() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+        env.repo.deleteOutcome = VideoEditOutcome.Failed("删除失败：系统未授权或文件不可删除")
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.requestDeleteSelected()
+        env.vm.confirmDelete()
+        assertEquals("删除失败：系统未授权或文件不可删除", env.vm.state.value.error)
+        assertEquals(listOf(1L, 2L), env.vm.state.value.videos.map { it.id })
+        env.vm.consumeError()
+
+        env.repo.throwOnDelete = true
+        env.vm.requestDeleteSelected()
+        env.vm.confirmDelete()
+        assertEquals(VideoViewModel.ERROR_DELETE_FAILED, env.vm.state.value.error)
+        assertEquals(listOf(1L, 2L), env.vm.state.value.videos.map { it.id })
+    }
+
+    @Test
+    fun deleteRequestFiltersMissingIdsAndCancelClosesDialog() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+
+        env.vm.requestDeleteVideos(listOf(99L))
+        assertNull(env.vm.state.value.deleteConfirmIds)
+
+        env.vm.requestDeleteVideos(listOf(1L, 1L, 99L))
+        assertEquals(listOf(1L), env.vm.state.value.deleteConfirmIds)
+        env.vm.cancelDelete()
+        assertNull(env.vm.state.value.deleteConfirmIds)
+        assertTrue(env.repo.deleteRequests.isEmpty())
+    }
+
+    @Test
+    fun renameValidatesDuplicateAndUnchangedBeforeRequest() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2)),
+            history = listOf(historyEntry(1, 10_000L)),
+        )
+        env.vm.refresh()
+        env.vm.enterSelectionMode(1L)
+        env.vm.renameSelectedVideo()
+
+        val target = env.vm.state.value.renameTarget!!
+        assertEquals(1L, target.videoId)
+        assertEquals("视频1", target.currentName)
+        assertEquals(".mp4", target.extension)
+
+        // 空名称 / 非法字符 / 同目录重名都保留对话框并给出错误
+        env.vm.submitRename("   ")
+        assertEquals(VideoRename.ERROR_EMPTY, env.vm.state.value.renameError)
+        assertNotNull(env.vm.state.value.renameTarget)
+
+        env.vm.submitRename("a/b")
+        assertEquals(VideoRename.ERROR_ILLEGAL, env.vm.state.value.renameError)
+        assertNotNull(env.vm.state.value.renameTarget)
+
+        env.vm.submitRename("视频2")
+        assertEquals(VideoViewModel.ERROR_RENAME_DUPLICATE, env.vm.state.value.renameError)
+        assertNotNull(env.vm.state.value.renameTarget)
+        assertTrue(env.repo.renameRequests.isEmpty())
+
+        // 未改名直接关闭对话框，不发请求
+        env.vm.submitRename("视频1.mp4")
+        assertNull(env.vm.state.value.renameTarget)
+        assertNull(env.vm.state.value.renameError)
+        assertTrue(env.repo.renameRequests.isEmpty())
+        assertEquals("视频1.mp4", env.vm.state.value.videos.first { it.id == 1L }.displayName)
+    }
+
+    @Test
+    fun renameCompletedUpdatesVideosHistoryRecentAndQueue() {
+        val env = newEnv(
+            videos = listOf(sampleVideo(1), sampleVideo(2)),
+            history = listOf(historyEntry(1, 10_000L)),
+        )
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        env.vm.enterSelectionMode(1L)
+        env.vm.renameSelectedVideo()
+
+        val savesBefore = env.prefs.saveHistoryCount
+        // 带扩展名输入也会先剥掉再拼接，避免双扩展名
+        env.vm.submitRename("旅行.MP4")
+
+        assertEquals(listOf(1L to "旅行.mp4"), env.repo.renameRequests)
+        assertNull(env.vm.state.value.renameTarget)
+        assertFalse(env.vm.state.value.selectionMode)
+        val renamed = env.vm.state.value.videos.first { it.id == 1L }
+        assertEquals("旅行.mp4", renamed.displayName)
+        assertEquals("旅行", renamed.title)
+        assertEquals("旅行", env.vm.state.value.history.first { it.videoId == 1L }.title)
+        assertEquals("旅行", env.vm.state.value.recent.first { it.video.id == 1L }.video.displayTitle)
+        assertEquals("旅行", env.vm.state.value.player!!.queue.first { it.id == 1L }.displayTitle)
+        assertEquals("旅行", env.prefs.history.first { it.videoId == 1L }.title)
+        assertEquals(savesBefore + 1, env.prefs.saveHistoryCount)
+    }
+
+    @Test
+    fun renameConfirmationRequiredAppliesAfterApprovalAndHandlesFailure() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+        env.repo.renameOutcome = VideoEditOutcome.ConfirmationRequired("rename-token")
+
+        env.vm.enterSelectionMode(1L)
+        env.vm.renameSelectedVideo()
+        env.vm.submitRename("新名字")
+
+        val pending = env.vm.state.value.pendingEdit
+        assertTrue(pending is PendingVideoEdit.Rename)
+        assertEquals(1L, pending.videoId)
+        assertEquals("新名字.mp4", pending.newDisplayName)
+        assertEquals("rename-token", pending.token)
+        assertNull(env.vm.state.value.renameTarget)
+        assertTrue(env.repo.applyRenameRequests.isEmpty())
+        assertEquals("视频1.mp4", env.vm.state.value.videos.first { it.id == 1L }.displayName)
+
+        // 用户拒绝：不写文件名
+        env.vm.onEditConfirmationResult(false)
+        assertNull(env.vm.state.value.pendingEdit)
+        assertTrue(env.repo.applyRenameRequests.isEmpty())
+        assertEquals("视频1.mp4", env.vm.state.value.videos.first { it.id == 1L }.displayName)
+
+        // 用户同意且写入成功：应用新名称
+        env.vm.startRename(1L)
+        env.vm.submitRename("新名字")
+        assertNotNull(env.vm.state.value.pendingEdit)
+        env.vm.onEditConfirmationResult(true)
+        assertEquals(listOf(1L to "新名字.mp4"), env.repo.applyRenameRequests)
+        assertEquals("新名字.mp4", env.vm.state.value.videos.first { it.id == 1L }.displayName)
+        assertFalse(env.vm.state.value.selectionMode)
+
+        // 用户同意但写入失败：报错并保留旧名称
+        env.repo.applyRenameResult = false
+        env.vm.startRename(1L)
+        env.vm.submitRename("另一个名字")
+        env.vm.onEditConfirmationResult(true)
+        assertEquals(VideoViewModel.ERROR_RENAME_FAILED, env.vm.state.value.error)
+        assertEquals("新名字.mp4", env.vm.state.value.videos.first { it.id == 1L }.displayName)
+        env.vm.consumeError()
+
+        // 写入抛出异常同样回退为错误提示
+        env.repo.throwOnApplyRename = true
+        env.vm.startRename(1L)
+        env.vm.submitRename("第三个名字")
+        env.vm.onEditConfirmationResult(true)
+        assertEquals(VideoViewModel.ERROR_RENAME_FAILED, env.vm.state.value.error)
+        assertEquals("新名字.mp4", env.vm.state.value.videos.first { it.id == 1L }.displayName)
+    }
+
+    @Test
+    fun renameRequestFailureAndExceptionSurfaceError() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.repo.renameOutcome = VideoEditOutcome.Failed("重命名失败：系统未授权或文件不存在")
+
+        env.vm.startRename(1L)
+        env.vm.submitRename("新名字")
+        assertEquals("重命名失败：系统未授权或文件不存在", env.vm.state.value.error)
+        assertNull(env.vm.state.value.renameTarget)
+        assertEquals("视频1.mp4", env.vm.state.value.videos.first().displayName)
+        env.vm.consumeError()
+
+        env.repo.throwOnRename = true
+        env.vm.startRename(1L)
+        env.vm.submitRename("新名字")
+        assertEquals(VideoViewModel.ERROR_RENAME_FAILED, env.vm.state.value.error)
+        assertEquals("视频1.mp4", env.vm.state.value.videos.first().displayName)
+    }
+
+    @Test
+    fun renameSelectedRequiresSingleSelectionAndCancelClearsState() {
+        val env = newEnv(videos = listOf(sampleVideo(1), sampleVideo(2)))
+        env.vm.refresh()
+        env.vm.enterSelectionMode(1L)
+        env.vm.toggleVideoSelection(2L)
+        env.vm.renameSelectedVideo()
+        assertNull(env.vm.state.value.renameTarget)
+
+        env.vm.startRename(1L)
+        env.vm.submitRename("   ")
+        assertNotNull(env.vm.state.value.renameError)
+        env.vm.cancelRename()
+        assertNull(env.vm.state.value.renameTarget)
+        assertNull(env.vm.state.value.renameError)
+
+        // 不存在的视频忽略
+        env.vm.startRename(99L)
+        assertNull(env.vm.state.value.renameTarget)
+        env.vm.submitRename("新名字")
+        assertTrue(env.repo.renameRequests.isEmpty())
     }
 }

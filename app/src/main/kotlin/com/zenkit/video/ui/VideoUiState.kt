@@ -98,6 +98,15 @@ data class PlayerRoute(
     val hasAnySubtitle: Boolean get() = embeddedActive || subtitle.hasTrack
 }
 
+/** 重命名对话框目标：当前基础名与需要保留的原扩展名。 */
+data class RenameTarget(val videoId: Long, val currentName: String, val extension: String)
+
+/** 等待系统弹窗确认的删除 / 重命名请求；token 为平台令牌（Android 11+ 为 PendingIntent）。 */
+sealed interface PendingVideoEdit {
+    data class Delete(val ids: List<Long>, val token: Any) : PendingVideoEdit
+    data class Rename(val videoId: Long, val newDisplayName: String, val token: Any) : PendingVideoEdit
+}
+
 /** 视频库的完整界面状态。 */
 data class VideoUiState(
     val tab: VideoTab = VideoTab.ALL,
@@ -113,6 +122,18 @@ data class VideoUiState(
     val folderOpen: FolderRoute? = null,
     val folderVideos: List<VideoItem> = emptyList(),
     val sort: VideoSort = VideoSort.DEFAULT,
+    /** 是否处于视频库多选管理状态。 */
+    val selectionMode: Boolean = false,
+    /** 多选模式下选中的视频 id 集合。 */
+    val selectedVideoIds: Set<Long> = emptySet(),
+    /** 非 null 时显示重命名输入对话框。 */
+    val renameTarget: RenameTarget? = null,
+    /** 重命名输入校验 / 执行失败提示；显示在重命名对话框内。 */
+    val renameError: String? = null,
+    /** 非 null 时显示删除确认对话框（值为待删除视频 id）。 */
+    val deleteConfirmIds: List<Long>? = null,
+    /** 非 null 时等待界面启动系统确认弹窗，并在结果返回后回调 ViewModel。 */
+    val pendingEdit: PendingVideoEdit? = null,
     /** 首次进入播放器时显示手势引导层，点按「知道了」或返回键后不再显示。 */
     val showGestureGuide: Boolean = false,
     val player: PlayerRoute? = null,
@@ -133,6 +154,24 @@ data class VideoUiState(
     /** 全部页签的播放队列：默认按时间线，切换排序后与展示顺序一致。 */
     val libraryQueue: List<VideoItem>
         get() = if (sort.isTimeline) timelineQueue else sortedVideos
+
+    /** 当前页面可参与多选 / 全选的视频（目录详情、搜索结果、全部、最近；目录页签为空）。 */
+    val selectionCandidates: List<VideoItem>
+        get() = when {
+            folderOpen != null && !searchActive -> folderVideos
+            searchActive -> searchResults
+            tab == VideoTab.ALL -> libraryQueue
+            tab == VideoTab.RECENT -> recent.map { it.video }
+            else -> emptyList()
+        }
+
+    /** 已选中的视频（按视频库列表顺序）。 */
+    val selectedVideos: List<VideoItem>
+        get() = videos.filter { it.id in selectedVideoIds }
+
+    /** 当前页面的候选视频是否已全部选中。 */
+    val allSelectableSelected: Boolean
+        get() = selectionCandidates.isNotEmpty() && selectionCandidates.all { it.id in selectedVideoIds }
 }
 
 /** 把播放历史与当前视频列表对齐成「最近播放」：没有对应视频的记录跳过，按最近播放倒序。 */

@@ -1,13 +1,16 @@
 package com.zenkit.video.ui
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -131,6 +134,31 @@ private fun VideoContent(
         }
     }
 
+    // 删除 / 重命名在 Android 11+ 需要系统确认弹窗：PendingIntent 交给系统界面，结果回传 ViewModel
+    val editConfirmLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        viewModel.onEditConfirmationResult(result.resultCode == Activity.RESULT_OK)
+    }
+    val pendingEdit = state.pendingEdit
+    LaunchedEffect(pendingEdit) {
+        if (pendingEdit != null) {
+            val token = when (pendingEdit) {
+                is PendingVideoEdit.Delete -> pendingEdit.token
+                is PendingVideoEdit.Rename -> pendingEdit.token
+            }
+            val sender = token as? IntentSender
+            if (sender == null) {
+                viewModel.onEditConfirmationResult(false)
+            } else {
+                val launched = runCatching {
+                    editConfirmLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                }.isSuccess
+                if (!launched) viewModel.onEditConfirmationResult(false)
+            }
+        }
+    }
+
     // 操作失败等提示统一走 Snackbar
     LaunchedEffect(state.error) {
         val message = state.error
@@ -140,10 +168,13 @@ private fun VideoContent(
         }
     }
 
-    // 系统返回键：先关播放器，再退目录，再退搜索
-    BackHandler(enabled = state.player != null || state.folderOpen != null || state.searchActive) {
+    // 系统返回键：先关播放器，再退多选，再退目录，再退搜索
+    BackHandler(
+        enabled = state.player != null || state.selectionMode || state.folderOpen != null || state.searchActive,
+    ) {
         when {
             state.player != null -> viewModel.closePlayer()
+            state.selectionMode -> viewModel.exitSelectionMode()
             state.folderOpen != null -> viewModel.closeFolder()
             state.query.isNotEmpty() -> viewModel.setQuery("")
             else -> viewModel.closeSearch()
@@ -181,6 +212,16 @@ private fun VideoContent(
                             onSelectSort = viewModel::setSort,
                             onClearHistory = viewModel::clearHistory,
                             onRemoveHistory = viewModel::removeHistory,
+                            onEnterSelection = viewModel::enterSelectionMode,
+                            onExitSelection = viewModel::exitSelectionMode,
+                            onToggleSelection = viewModel::toggleVideoSelection,
+                            onToggleSelectAll = viewModel::toggleSelectAll,
+                            onRequestDeleteSelected = viewModel::requestDeleteSelected,
+                            onCancelDelete = viewModel::cancelDelete,
+                            onConfirmDelete = viewModel::confirmDelete,
+                            onRenameSelected = viewModel::renameSelectedVideo,
+                            onSubmitRename = viewModel::submitRename,
+                            onCancelRename = viewModel::cancelRename,
                             onPlay = viewModel::openPlayer,
                         )
                     }

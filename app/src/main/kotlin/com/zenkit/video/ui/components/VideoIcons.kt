@@ -367,6 +367,56 @@ object VideoIcons {
         }
     }
 
+    /** 铅笔：重命名。 */
+    val Edit: ImageVector by lazy {
+        strokeIcon("Edit") {
+            moveTo(4.5f, 19.5f)
+            lineTo(5.2f, 15.6f)
+            lineTo(15.6f, 5.2f)
+            lineTo(18.8f, 8.4f)
+            lineTo(8.4f, 18.8f)
+            close()
+            moveTo(13.6f, 7.2f)
+            lineTo(16.8f, 10.4f)
+        }
+    }
+
+    /** 垃圾桶：删除。 */
+    val Delete: ImageVector by lazy {
+        strokeIcon("Delete") {
+            moveTo(4.5f, 7f)
+            lineTo(19.5f, 7f)
+            moveTo(9.2f, 7f)
+            lineTo(9.2f, 4.8f)
+            lineTo(14.8f, 4.8f)
+            lineTo(14.8f, 7f)
+            moveTo(6.5f, 7f)
+            lineTo(7.4f, 19.2f)
+            lineTo(16.6f, 19.2f)
+            lineTo(17.5f, 7f)
+            moveTo(10.2f, 10.4f)
+            lineTo(10.2f, 15.8f)
+            moveTo(13.8f, 10.4f)
+            lineTo(13.8f, 15.8f)
+        }
+    }
+
+    /** 多选管理：两条带勾选标记的列表项。 */
+    val Manage: ImageVector by lazy {
+        strokeIcon("Manage") {
+            moveTo(4.5f, 7f)
+            lineTo(6f, 8.5f)
+            lineTo(8.6f, 5.6f)
+            moveTo(11.5f, 7f)
+            lineTo(19.5f, 7f)
+            moveTo(4.5f, 16.5f)
+            lineTo(6f, 18f)
+            lineTo(8.6f, 15.1f)
+            moveTo(11.5f, 16.5f)
+            lineTo(19.5f, 16.5f)
+        }
+    }
+
     /** 太阳：亮度。 */
     val Sun: ImageVector by lazy {
         strokeIcon("Sun") {

@@ -2,14 +2,18 @@ package com.zenkit.video.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zenkit.video.domain.RenameCheck
+import com.zenkit.video.domain.VideoEditOutcome
 import com.zenkit.video.domain.VideoFolder
 import com.zenkit.video.domain.VideoFolderGrouper
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoPreferences
+import com.zenkit.video.domain.VideoRename
 import com.zenkit.video.domain.VideoRepository
 import com.zenkit.video.domain.VideoSort
 import com.zenkit.video.domain.VideoSorter
 import com.zenkit.video.domain.VideoTimeline
+import com.zenkit.video.domain.VideoTitles
 import com.zenkit.video.domain.gesture.GestureMath
 import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
@@ -132,7 +136,7 @@ class VideoViewModel(
     /** 权限就绪或手动刷新时调用：重新扫描本地视频并重算分组。 */
     fun refresh() {
         loadJob?.cancel()
-        _state.update { it.copy(loading = true) }
+        _state.update { it.copy(loading = true, selectionMode = false, selectedVideoIds = emptySet()) }
         loadJob = workScope.launch {
             val items = runCatching { withContext(io) { repository.loadVideos() } }.getOrNull()
             _state.update { s ->
@@ -157,21 +161,35 @@ class VideoViewModel(
 
     fun selectTab(tab: VideoTab) {
         if (_state.value.tab == tab && _state.value.folderOpen == null) return
-        _state.update { it.copy(tab = tab, folderOpen = null, folderVideos = emptyList()) }
+        _state.update {
+            it.copy(
+                tab = tab,
+                folderOpen = null,
+                folderVideos = emptyList(),
+                selectionMode = false,
+                selectedVideoIds = emptySet(),
+            )
+        }
     }
 
     fun toggleSearch() {
         _state.update { s ->
-            if (s.searchActive) s.copy(searchActive = false, query = "") else s.copy(searchActive = true)
+            if (s.searchActive) {
+                s.copy(searchActive = false, query = "", selectionMode = false, selectedVideoIds = emptySet())
+            } else {
+                s.copy(searchActive = true, selectionMode = false, selectedVideoIds = emptySet())
+            }
         }
     }
 
     fun closeSearch() {
-        _state.update { it.copy(searchActive = false, query = "") }
+        _state.update { it.copy(searchActive = false, query = "", selectionMode = false, selectedVideoIds = emptySet()) }
     }
 
     fun setQuery(query: String) {
-        _state.update { it.copy(query = query) }
+        _state.update { s ->
+            if (s.query == query) s else s.copy(query = query, selectionMode = false, selectedVideoIds = emptySet())
+        }
     }
 
     fun openFolder(folder: VideoFolder) {
@@ -179,12 +197,21 @@ class VideoViewModel(
             s.copy(
                 folderOpen = FolderRoute(folder.key, folder.name),
                 folderVideos = VideoSorter.sort(VideoFolderGrouper.videosIn(s.videos, folder.key), s.sort),
+                selectionMode = false,
+                selectedVideoIds = emptySet(),
             )
         }
     }
 
     fun closeFolder() {
-        _state.update { it.copy(folderOpen = null, folderVideos = emptyList()) }
+        _state.update {
+            it.copy(
+                folderOpen = null,
+                folderVideos = emptyList(),
+                selectionMode = false,
+                selectedVideoIds = emptySet(),
+            )
+        }
     }
 
     /** 切换视频库排序方式并持久化；当前打开的目录详情列表同步重排。 */
@@ -206,6 +233,263 @@ class VideoViewModel(
         if (!_state.value.showGestureGuide) return
         _state.update { it.copy(showGestureGuide = false) }
         runCatching { preferences.saveGestureGuideSeen(true) }
+    }
+
+    // ---------- 视频库管理（多选 / 删除 / 重命名） ----------
+
+    /** 进入多选管理；[videoId] 非空时同时选中该视频（长按卡片进入），为空时进入待选状态（顶栏管理按钮）。 */
+    fun enterSelectionMode(videoId: Long? = null) {
+        val state = _state.value
+        if (state.videos.isEmpty() || state.pendingEdit != null) return
+        if (videoId != null && state.videos.none { it.id == videoId }) return
+        _state.update { s ->
+            s.copy(
+                selectionMode = true,
+                selectedVideoIds = if (videoId == null) s.selectedVideoIds else s.selectedVideoIds + videoId,
+            )
+        }
+    }
+
+    /** 退出多选管理并清空选中的视频。 */
+    fun exitSelectionMode() {
+        val state = _state.value
+        if (!state.selectionMode && state.selectedVideoIds.isEmpty()) return
+        _state.update { it.copy(selectionMode = false, selectedVideoIds = emptySet()) }
+    }
+
+    /** 点击卡片切换选中状态；不在多选态时自动进入多选并选中该视频。 */
+    fun toggleVideoSelection(videoId: Long) {
+        val state = _state.value
+        if (state.videos.none { it.id == videoId } || state.pendingEdit != null) return
+        _state.update { s ->
+            when {
+                !s.selectionMode -> s.copy(selectionMode = true, selectedVideoIds = setOf(videoId))
+                videoId in s.selectedVideoIds -> s.copy(selectedVideoIds = s.selectedVideoIds - videoId)
+                else -> s.copy(selectedVideoIds = s.selectedVideoIds + videoId)
+            }
+        }
+    }
+
+    /** 全选 / 取消全选当前页面的视频列表（目录页签没有可多选视频时忽略）。 */
+    fun toggleSelectAll() {
+        _state.update { s ->
+            if (!s.selectionMode) return@update s
+            val candidateIds = s.selectionCandidates.map { it.id }.toSet()
+            if (candidateIds.isEmpty()) return@update s
+            val allSelected = candidateIds.all { it in s.selectedVideoIds }
+            s.copy(selectedVideoIds = if (allSelected) emptySet() else candidateIds)
+        }
+    }
+
+    /** 请求删除当前选中的视频：先弹确认对话框，确认后再请求系统删除。 */
+    fun requestDeleteSelected() {
+        val ids = _state.value.selectedVideoIds.toList()
+        if (ids.isEmpty()) return
+        requestDeleteVideos(ids)
+    }
+
+    /** 请求删除指定视频：仅打开确认对话框，不改动文件。 */
+    fun requestDeleteVideos(ids: List<Long>) {
+        val state = _state.value
+        if (state.pendingEdit != null) return
+        val valid = ids.filter { id -> state.videos.any { it.id == id } }.distinct()
+        if (valid.isEmpty()) return
+        _state.update { it.copy(deleteConfirmIds = valid) }
+    }
+
+    /** 关闭删除确认对话框。 */
+    fun cancelDelete() {
+        if (_state.value.deleteConfirmIds == null) return
+        _state.update { it.copy(deleteConfirmIds = null) }
+    }
+
+    /** 用户在删除确认对话框点「删除」：调用数据源删除，Android 11+ 再交给系统确认弹窗。 */
+    fun confirmDelete() {
+        val ids = _state.value.deleteConfirmIds ?: return
+        _state.update { it.copy(deleteConfirmIds = null) }
+        workScope.launch {
+            val outcome = runCatching { withContext(io) { repository.requestDeleteVideos(ids) } }
+                .getOrElse { VideoEditOutcome.Failed(ERROR_DELETE_FAILED) }
+            handleDeleteOutcome(ids, outcome)
+        }
+    }
+
+    private fun handleDeleteOutcome(ids: List<Long>, outcome: VideoEditOutcome) {
+        when (outcome) {
+            VideoEditOutcome.Completed -> applyDeletedLocally(ids)
+            is VideoEditOutcome.ConfirmationRequired -> _state.update {
+                it.copy(pendingEdit = PendingVideoEdit.Delete(ids, outcome.token))
+            }
+            is VideoEditOutcome.Failed -> _state.update { it.copy(error = outcome.message) }
+        }
+    }
+
+    /** 打开重命名输入框；[videoId] 必须存在于当前视频库。 */
+    fun startRename(videoId: Long) {
+        val state = _state.value
+        if (state.pendingEdit != null) return
+        val video = state.videos.firstOrNull { it.id == videoId } ?: return
+        _state.update {
+            it.copy(
+                renameTarget = RenameTarget(
+                    videoId = videoId,
+                    currentName = VideoRename.baseNameOf(video.displayName),
+                    extension = VideoRename.extensionOf(video.displayName),
+                ),
+                renameError = null,
+            )
+        }
+    }
+
+    /** 多选仅选中 1 个视频时，直接打开该视频的重命名输入框。 */
+    fun renameSelectedVideo() {
+        val ids = _state.value.selectedVideoIds
+        if (ids.size != 1) return
+        startRename(ids.first())
+    }
+
+    /** 关闭重命名输入框并清除错误提示。 */
+    fun cancelRename() {
+        val state = _state.value
+        if (state.renameTarget == null && state.renameError == null) return
+        _state.update { it.copy(renameTarget = null, renameError = null) }
+    }
+
+    /** 提交新名称：校验合法性与同目录重名后调用数据源；Android 11+ 先请求系统写权限。 */
+    fun submitRename(newName: String) {
+        val state = _state.value
+        val target = state.renameTarget ?: return
+        if (state.pendingEdit != null) return
+        val video = state.videos.firstOrNull { it.id == target.videoId }
+        if (video == null) {
+            _state.update { it.copy(renameTarget = null, renameError = null) }
+            return
+        }
+        when (val check = VideoRename.check(newName, video.displayName)) {
+            is RenameCheck.Invalid -> {
+                _state.update { it.copy(renameError = check.message) }
+                return
+            }
+            RenameCheck.Unchanged -> {
+                _state.update { it.copy(renameTarget = null, renameError = null) }
+                return
+            }
+            is RenameCheck.Valid -> {
+                val duplicate = state.videos.any { other ->
+                    other.id != video.id &&
+                        other.relativePath.equals(video.relativePath, ignoreCase = true) &&
+                        other.displayName.equals(check.displayName, ignoreCase = true)
+                }
+                if (duplicate) {
+                    _state.update { it.copy(renameError = ERROR_RENAME_DUPLICATE) }
+                    return
+                }
+                _state.update { it.copy(renameTarget = null, renameError = null) }
+                workScope.launch {
+                    val outcome = runCatching {
+                        withContext(io) { repository.requestRenameVideo(video.id, check.displayName) }
+                    }.getOrElse { VideoEditOutcome.Failed(ERROR_RENAME_FAILED) }
+                    when (outcome) {
+                        VideoEditOutcome.Completed -> applyRenamedLocally(video.id, check.displayName)
+                        is VideoEditOutcome.ConfirmationRequired -> _state.update {
+                            it.copy(pendingEdit = PendingVideoEdit.Rename(video.id, check.displayName, outcome.token))
+                        }
+                        is VideoEditOutcome.Failed -> _state.update { it.copy(error = outcome.message) }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 界面把系统确认弹窗的结果回传给 ViewModel。
+     * 删除确认通过后系统已完成删除，只需同步本地状态；重命名确认通过后还需调用 [VideoRepository.applyRename] 写入新文件名。
+     */
+    fun onEditConfirmationResult(approved: Boolean) {
+        val pending = _state.value.pendingEdit ?: return
+        _state.update { it.copy(pendingEdit = null) }
+        if (!approved) return
+        when (pending) {
+            is PendingVideoEdit.Delete -> applyDeletedLocally(pending.ids)
+            is PendingVideoEdit.Rename -> workScope.launch {
+                val ok = runCatching {
+                    withContext(io) { repository.applyRename(pending.videoId, pending.newDisplayName) }
+                }.getOrDefault(false)
+                if (ok) {
+                    applyRenamedLocally(pending.videoId, pending.newDisplayName)
+                } else {
+                    _state.update { it.copy(error = ERROR_RENAME_FAILED) }
+                }
+            }
+        }
+    }
+
+    /** 删除成功后同步本地列表、分组、最近播放与历史；若正在播放被删视频则关闭播放器。 */
+    private fun applyDeletedLocally(ids: List<Long>) {
+        val deleteIds = ids.toSet()
+        if (deleteIds.isEmpty()) return
+        val playingId = _state.value.player?.currentVideo?.id
+        if (playingId != null && playingId in deleteIds) closePlayer()
+        val current = _state.value
+        val history = current.history.filterNot { it.videoId in deleteIds }
+        if (history.size != current.history.size) runCatching { preferences.saveHistory(history) }
+        _state.update { s ->
+            val remaining = s.videos.filterNot { it.id in deleteIds }
+            s.copy(
+                videos = remaining,
+                sections = VideoTimeline.group(remaining, zone, clock()),
+                folders = VideoFolderGrouper.group(remaining),
+                history = history,
+                recent = recentOf(remaining, history),
+                folderVideos = s.folderOpen?.let { route ->
+                    VideoSorter.sort(VideoFolderGrouper.videosIn(remaining, route.folderKey), s.sort)
+                } ?: emptyList(),
+                selectionMode = false,
+                selectedVideoIds = emptySet(),
+                deleteConfirmIds = null,
+                renameTarget = s.renameTarget?.takeIf { it.videoId !in deleteIds },
+            )
+        }
+    }
+
+    /** 重命名成功后同步本地列表、历史与播放器队列中的标题。 */
+    private fun applyRenamedLocally(videoId: Long, newDisplayName: String) {
+        val newTitle = VideoTitles.fromDisplayName(newDisplayName)
+        val current = _state.value
+        val history = current.history.map { entry ->
+            if (entry.videoId == videoId) entry.copy(title = newTitle) else entry
+        }
+        if (history != current.history) runCatching { preferences.saveHistory(history) }
+        _state.update { s ->
+            val remaining = s.videos.map { video ->
+                if (video.id == videoId) video.copy(displayName = newDisplayName, title = newTitle) else video
+            }
+            val route = s.player
+            val updatedPlayer = if (route != null && route.queue.any { it.id == videoId }) {
+                route.copy(
+                    queue = route.queue.map { video ->
+                        if (video.id == videoId) video.copy(displayName = newDisplayName, title = newTitle) else video
+                    },
+                )
+            } else {
+                route
+            }
+            s.copy(
+                videos = remaining,
+                sections = VideoTimeline.group(remaining, zone, clock()),
+                folders = VideoFolderGrouper.group(remaining),
+                history = history,
+                recent = recentOf(remaining, history),
+                folderVideos = s.folderOpen?.let { folder ->
+                    VideoSorter.sort(VideoFolderGrouper.videosIn(remaining, folder.folderKey), s.sort)
+                } ?: emptyList(),
+                selectionMode = false,
+                selectedVideoIds = emptySet(),
+                renameTarget = null,
+                renameError = null,
+                player = updatedPlayer,
+            )
+        }
     }
 
     // ---------- 播放器 ----------
@@ -755,6 +1039,9 @@ class VideoViewModel(
         const val ERROR_LOAD_VIDEOS = "读取视频失败，请稍后重试"
         const val ERROR_SUBTITLE_DECODE = "无法读取字幕文件或无法识别字幕编码（支持 UTF-8 / UTF-16 / GBK）"
         const val ERROR_SUBTITLE_EMPTY = "未在文件中识别到字幕内容（支持 SRT / VTT / ASS）"
+        const val ERROR_DELETE_FAILED = "删除视频失败，请稍后重试"
+        const val ERROR_RENAME_FAILED = "重命名失败，请稍后重试"
+        const val ERROR_RENAME_DUPLICATE = "同一目录下已有同名视频"
 
         /** 播放位置每变化至少 1 秒才写一次历史。 */
         const val PERSIST_STEP_MS = 1_000L

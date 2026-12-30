@@ -1,13 +1,17 @@
 package com.zenkit.video.data
 
 import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import com.zenkit.video.domain.VideoEditOutcome
 import com.zenkit.video.domain.VideoItem
 import com.zenkit.video.domain.VideoRepository
+import com.zenkit.video.domain.VideoTitles
 import com.zenkit.video.domain.VideoVisibility
 import com.zenkit.video.domain.subtitle.SidecarQuery
 import com.zenkit.video.domain.subtitle.SubtitleDecoder
@@ -197,6 +201,82 @@ class MediaStoreVideoSource(
         } ?: return null
         return SubtitleDecoder.decode(bytes)
     }
+
+    override fun requestDeleteVideos(ids: List<Long>): VideoEditOutcome {
+        val validIds = ids.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return VideoEditOutcome.Failed("没有选择要删除的视频")
+        val uris = validIds.map { videoUri(it) }
+        if (sdkInt >= Build.VERSION_CODES.R) {
+            return try {
+                // Android 11+ 修改/删除其它应用写入的媒体必须由系统弹窗让用户确认，确认后系统直接完成删除
+                VideoEditOutcome.ConfirmationRequired(MediaStore.createDeleteRequest(resolver, uris))
+            } catch (e: SecurityException) {
+                Log.w(TAG, "创建删除请求被拒绝 ids=$validIds", e)
+                VideoEditOutcome.Failed("无法请求删除：系统未授权")
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "创建删除请求参数错误 ids=$validIds", e)
+                VideoEditOutcome.Failed("无法请求删除：视频记录无效")
+            }
+        }
+        val deleted = try {
+            uris.count { resolver.delete(it, null, null) > 0 }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "删除视频被拒绝 ids=$validIds", e)
+            0
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "删除视频参数错误 ids=$validIds", e)
+            0
+        }
+        return if (deleted == uris.size) {
+            VideoEditOutcome.Completed
+        } else {
+            VideoEditOutcome.Failed("删除失败：系统未授权或文件不可删除")
+        }
+    }
+
+    override fun requestRenameVideo(id: Long, newDisplayName: String): VideoEditOutcome {
+        if (id <= 0L || newDisplayName.isBlank()) return VideoEditOutcome.Failed("名称不能为空")
+        val uri = videoUri(id)
+        if (sdkInt >= Build.VERSION_CODES.R) {
+            return try {
+                // Android 11+ 先向系统申请该视频的写权限，用户确认后再由 applyRename 写入新文件名
+                VideoEditOutcome.ConfirmationRequired(MediaStore.createWriteRequest(resolver, listOf(uri)))
+            } catch (e: SecurityException) {
+                Log.w(TAG, "创建重命名请求被拒绝 id=$id", e)
+                VideoEditOutcome.Failed("无法请求重命名：系统未授权")
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "创建重命名请求参数错误 id=$id", e)
+                VideoEditOutcome.Failed("无法请求重命名：视频记录无效")
+            }
+        }
+        return if (applyRename(id, newDisplayName)) {
+            VideoEditOutcome.Completed
+        } else {
+            VideoEditOutcome.Failed("重命名失败：系统未授权或文件不存在")
+        }
+    }
+
+    override fun applyRename(id: Long, newDisplayName: String): Boolean {
+        if (id <= 0L || newDisplayName.isBlank()) return false
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
+            put(MediaStore.MediaColumns.TITLE, VideoTitles.fromDisplayName(newDisplayName))
+        }
+        return try {
+            resolver.update(videoUri(id), values, null, null) > 0
+        } catch (e: SecurityException) {
+            Log.w(TAG, "写入新文件名被拒绝 id=$id", e)
+            false
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "写入新文件名参数错误 id=$id", e)
+            false
+        }
+    }
+
+    private fun videoUri(id: Long): Uri = ContentUris.withAppendedId(
+        MediaStore.Video.Media.getContentUri(VOLUME_EXTERNAL),
+        id,
+    )
 
     private fun readLimited(stream: InputStream, limit: Int): ByteArray? {
         val out = ByteArrayOutputStream()

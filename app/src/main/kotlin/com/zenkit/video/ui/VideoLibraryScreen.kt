@@ -7,9 +7,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -29,14 +31,17 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,11 +56,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,12 +110,28 @@ fun VideoLibraryScreen(
     onSelectSort: (VideoSort) -> Unit,
     onClearHistory: () -> Unit,
     onRemoveHistory: (Long) -> Unit,
+    onEnterSelection: () -> Unit,
+    onExitSelection: () -> Unit,
+    onToggleSelection: (Long) -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onRequestDeleteSelected: () -> Unit,
+    onCancelDelete: () -> Unit,
+    onConfirmDelete: () -> Unit,
+    onRenameSelected: () -> Unit,
+    onSubmitRename: (String) -> Unit,
+    onCancelRename: () -> Unit,
     onPlay: (queue: List<VideoItem>, startVideoId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalVideoPalette.current
     val folderRoute = state.folderOpen
     val inFolder = folderRoute != null && !state.searchActive
+    val selectionUi = SelectionUi(
+        active = state.selectionMode,
+        selectedIds = state.selectedVideoIds,
+        onLongPress = { id -> if (!state.selectionMode) onToggleSelection(id) },
+        onToggle = onToggleSelection,
+    )
 
     // 进度查表：videoId → 历史记录（决定卡片上的进度条与最近播放状态）
     val historyById = remember(state.history) { state.history.associateBy { it.videoId } }
@@ -137,8 +161,9 @@ fun VideoLibraryScreen(
         contentShift.animateTo(0f, VideoMotion.enterTween())
     }
 
-    // 顶栏三态：视频库 / 搜索 / 目录详情；目录详情进入退出时横向滑入滑出
+    // 顶栏四态：多选管理（优先）/ 目录详情 / 搜索 / 视频库；目录详情进入退出时横向滑入滑出
     val headerMode = when {
+        state.selectionMode -> HeaderMode.SELECTION
         inFolder -> HeaderMode.FOLDER
         state.searchActive -> HeaderMode.SEARCH
         else -> HeaderMode.LIBRARY
@@ -156,113 +181,154 @@ fun VideoLibraryScreen(
     var lastFolderData by remember { mutableStateOf<FolderHeaderData?>(null) }
     SideEffect { if (folderData != null) lastFolderData = folderData }
 
-    Column(modifier = modifier.fillMaxSize().background(palette.background)) {
-        AnimatedContent(
-            targetState = headerMode,
-            transitionSpec = {
-                val enteringFolder = targetState == HeaderMode.FOLDER && initialState != HeaderMode.FOLDER
-                val leavingFolder = initialState == HeaderMode.FOLDER && targetState != HeaderMode.FOLDER
-                when {
-                    enteringFolder -> (
-                        slideInHorizontally(VideoMotion.mediumTween()) { width -> width / 4 } +
-                            fadeIn(VideoMotion.fastTween())
-                        ) togetherWith (
-                        slideOutHorizontally(VideoMotion.fastTween()) { width -> -width / 5 } +
-                            fadeOut(VideoMotion.fastTween())
-                        )
-                    leavingFolder -> (
-                        slideInHorizontally(VideoMotion.mediumTween()) { width -> -width / 4 } +
-                            fadeIn(VideoMotion.fastTween())
-                        ) togetherWith (
-                        slideOutHorizontally(VideoMotion.fastTween()) { width -> width / 5 } +
-                            fadeOut(VideoMotion.fastTween())
-                        )
-                    else -> fadeIn(VideoMotion.mediumTween()) togetherWith fadeOut(VideoMotion.fastTween())
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().background(palette.background)) {
+            AnimatedContent(
+                targetState = headerMode,
+                transitionSpec = {
+                    val enteringFolder = targetState == HeaderMode.FOLDER && initialState != HeaderMode.FOLDER
+                    val leavingFolder = initialState == HeaderMode.FOLDER && targetState != HeaderMode.FOLDER
+                    when {
+                        enteringFolder -> (
+                            slideInHorizontally(VideoMotion.mediumTween()) { width -> width / 4 } +
+                                fadeIn(VideoMotion.fastTween())
+                            ) togetherWith (
+                            slideOutHorizontally(VideoMotion.fastTween()) { width -> -width / 5 } +
+                                fadeOut(VideoMotion.fastTween())
+                            )
+                        leavingFolder -> (
+                            slideInHorizontally(VideoMotion.mediumTween()) { width -> -width / 4 } +
+                                fadeIn(VideoMotion.fastTween())
+                            ) togetherWith (
+                            slideOutHorizontally(VideoMotion.fastTween()) { width -> width / 5 } +
+                                fadeOut(VideoMotion.fastTween())
+                            )
+                        else -> fadeIn(VideoMotion.mediumTween()) togetherWith fadeOut(VideoMotion.fastTween())
+                    }
+                },
+                label = "libraryHeader",
+            ) { mode ->
+                when (mode) {
+                    HeaderMode.SELECTION -> SelectionHeader(
+                        state = state,
+                        onExit = onExitSelection,
+                        onToggleSelectAll = onToggleSelectAll,
+                        onRename = onRenameSelected,
+                        onDelete = onRequestDeleteSelected,
+                    )
+                    HeaderMode.FOLDER -> {
+                        val data = folderData ?: lastFolderData
+                        if (data != null) {
+                            FolderDetailHeader(
+                                route = data.route,
+                                count = data.count,
+                                totalSizeBytes = data.totalSizeBytes,
+                                onBack = onCloseFolder,
+                                onManage = onEnterSelection,
+                            )
+                        }
+                    }
+                    HeaderMode.SEARCH -> SearchBarRow(
+                        query = state.query,
+                        onQuery = onSearchQuery,
+                        onClose = onCloseSearch,
+                    )
+                    HeaderMode.LIBRARY -> LibraryHeader(
+                        state = state,
+                        onRefresh = onRefresh,
+                        onSearch = onToggleSearch,
+                        onManage = onEnterSelection,
+                        onSelectTab = onSelectTab,
+                        onSelectSort = onSelectSort,
+                    )
                 }
-            },
-            label = "libraryHeader",
-        ) { mode ->
-            when (mode) {
-                HeaderMode.FOLDER -> {
-                    val data = folderData ?: lastFolderData
-                    if (data != null) {
-                        FolderDetailHeader(
-                            route = data.route,
-                            count = data.count,
-                            totalSizeBytes = data.totalSizeBytes,
-                            onBack = onCloseFolder,
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .graphicsLayer {
+                        alpha = contentAlpha.value
+                        translationY = contentShift.value * 16.dp.toPx()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (state.loading && !state.scanned) {
+                    LibrarySkeleton()
+                } else if (inFolder) {
+                    FolderDetailList(
+                        videos = state.folderVideos,
+                        historyById = historyById,
+                        listState = folderDetailListState,
+                        selection = selectionUi,
+                        onPlay = { video -> onPlay(state.folderVideos, video.id) },
+                    )
+                } else if (state.searchActive) {
+                    SearchContent(
+                        state = state,
+                        historyById = historyById,
+                        listState = searchListState,
+                        selection = selectionUi,
+                        onPlay = { video -> onPlay(state.searchResults, video.id) },
+                    )
+                } else {
+                    when (state.tab) {
+                        VideoTab.ALL -> AllTabContent(
+                            state = state,
+                            historyById = historyById,
+                            listState = allListState,
+                            selection = selectionUi,
+                            onPlay = { video -> onPlay(state.libraryQueue, video.id) },
+                        )
+                        VideoTab.FOLDERS -> FoldersTabContent(
+                            state = state,
+                            listState = folderListState,
+                            onOpenFolder = onOpenFolder,
+                        )
+                        VideoTab.RECENT -> RecentTabContent(
+                            state = state,
+                            listState = recentListState,
+                            selection = selectionUi,
+                            onClearHistory = onClearHistory,
+                            onRemoveHistory = onRemoveHistory,
+                            onPlay = { video -> onPlay(state.recent.map { it.video }, video.id) },
                         )
                     }
                 }
-                HeaderMode.SEARCH -> SearchBarRow(
-                    query = state.query,
-                    onQuery = onSearchQuery,
-                    onClose = onCloseSearch,
-                )
-                HeaderMode.LIBRARY -> LibraryHeader(
-                    state = state,
-                    onRefresh = onRefresh,
-                    onSearch = onToggleSearch,
-                    onSelectTab = onSelectTab,
-                    onSelectSort = onSelectSort,
-                )
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .graphicsLayer {
-                    alpha = contentAlpha.value
-                    translationY = contentShift.value * 16.dp.toPx()
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (state.loading && !state.scanned) {
-                LibrarySkeleton()
-            } else if (inFolder) {
-                FolderDetailList(
-                    videos = state.folderVideos,
-                    historyById = historyById,
-                    listState = folderDetailListState,
-                    onPlay = { video -> onPlay(state.folderVideos, video.id) },
-                )
-            } else if (state.searchActive) {
-                SearchContent(
-                    state = state,
-                    historyById = historyById,
-                    listState = searchListState,
-                    onPlay = { video -> onPlay(state.searchResults, video.id) },
-                )
-            } else {
-                when (state.tab) {
-                    VideoTab.ALL -> AllTabContent(
-                        state = state,
-                        historyById = historyById,
-                        listState = allListState,
-                        onPlay = { video -> onPlay(state.libraryQueue, video.id) },
-                    )
-                    VideoTab.FOLDERS -> FoldersTabContent(
-                        state = state,
-                        listState = folderListState,
-                        onOpenFolder = onOpenFolder,
-                    )
-                    VideoTab.RECENT -> RecentTabContent(
-                        state = state,
-                        listState = recentListState,
-                        onClearHistory = onClearHistory,
-                        onRemoveHistory = onRemoveHistory,
-                        onPlay = { video -> onPlay(state.recent.map { it.video }, video.id) },
-                    )
-                }
-            }
+        state.deleteConfirmIds?.let { ids ->
+            DeleteVideosDialog(
+                count = ids.size,
+                onDismiss = onCancelDelete,
+                onConfirm = onConfirmDelete,
+            )
+        }
+        state.renameTarget?.let { target ->
+            RenameVideoDialog(
+                target = target,
+                error = state.renameError,
+                onDismiss = onCancelRename,
+                onSubmit = onSubmitRename,
+            )
         }
     }
 }
 
+/** 多选交互：当前是否处于多选态、选中集合与长按 / 点按回调。 */
+private data class SelectionUi(
+    val active: Boolean,
+    val selectedIds: Set<Long>,
+    val onLongPress: (Long) -> Unit,
+    val onToggle: (Long) -> Unit,
+) {
+    fun isSelected(videoId: Long): Boolean = videoId in selectedIds
+}
+
 /** 顶栏当前形态。 */
-private enum class HeaderMode { LIBRARY, SEARCH, FOLDER }
+private enum class HeaderMode { SELECTION, FOLDER, SEARCH, LIBRARY }
 
 /** 目录顶栏数据（退出动画期间用于保留最后内容）。 */
 private data class FolderHeaderData(
@@ -320,6 +386,7 @@ private fun LibraryHeader(
     state: VideoUiState,
     onRefresh: () -> Unit,
     onSearch: () -> Unit,
+    onManage: () -> Unit,
     onSelectTab: (VideoTab) -> Unit,
     onSelectSort: (VideoSort) -> Unit,
 ) {
@@ -363,6 +430,14 @@ private fun LibraryHeader(
                 spinning = state.loading,
             )
             Spacer(Modifier.width(8.dp))
+            if (state.videos.isNotEmpty()) {
+                RoundIconButton(
+                    icon = VideoIcons.Manage,
+                    contentDescription = "批量管理",
+                    onClick = onManage,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             RoundIconButton(
                 icon = VideoIcons.Search,
                 contentDescription = "搜索",
@@ -529,6 +604,7 @@ private fun FolderDetailHeader(
     count: Int,
     totalSizeBytes: Long,
     onBack: () -> Unit,
+    onManage: () -> Unit,
 ) {
     val palette = LocalVideoPalette.current
     Row(
@@ -558,7 +634,314 @@ private fun FolderDetailHeader(
                 color = palette.muted,
             )
         }
+        if (count > 0) {
+            RoundIconButton(
+                icon = VideoIcons.Manage,
+                contentDescription = "批量管理",
+                onClick = onManage,
+            )
+        }
     }
+}
+
+/** 多选管理顶栏：退出、已选数量、全选切换，以及重命名 / 删除两个主操作。 */
+@Composable
+private fun SelectionHeader(
+    state: VideoUiState,
+    onExit: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    val count = state.selectedVideoIds.size
+    val hasCandidates = state.selectionCandidates.isNotEmpty()
+    val selectAllInteraction = remember { MutableInteractionSource() }
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundIconButton(
+                icon = VideoIcons.Close,
+                contentDescription = "退出多选",
+                onClick = onExit,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "已选 $count 项",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.text,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = when {
+                        hasCandidates -> "点按卡片选择，长按也可进入多选"
+                        else -> "当前页面没有可批量管理的视频"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = if (state.allSelectableSelected) "取消全选" else "全选",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (hasCandidates) palette.accent else palette.muted.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .pressBounce(selectAllInteraction, pressedScale = 0.94f, enabled = hasCandidates)
+                    .clip(VideoShapes.Pill)
+                    .clickable(
+                        interactionSource = selectAllInteraction,
+                        indication = ripple(color = palette.accent.copy(alpha = 0.16f)),
+                        enabled = hasCandidates,
+                        role = Role.Button,
+                        onClick = {
+                            haptics.tick()
+                            onToggleSelectAll()
+                        },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SelectionActionButton(
+                icon = VideoIcons.Edit,
+                text = "重命名",
+                enabled = count == 1,
+                onClick = {
+                    haptics.tick()
+                    onRename()
+                },
+                modifier = Modifier.weight(1f),
+            )
+            SelectionActionButton(
+                icon = VideoIcons.Delete,
+                text = if (count > 0) "删除（$count）" else "删除",
+                enabled = count > 0,
+                danger = true,
+                onClick = {
+                    haptics.tick()
+                    onDelete()
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun SelectionActionButton(
+    icon: ImageVector,
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    danger: Boolean = false,
+) {
+    val palette = LocalVideoPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val background = when {
+        !enabled -> palette.surfaceAlt
+        danger -> palette.dangerSoft
+        else -> palette.accentSoft
+    }
+    val contentColor = when {
+        !enabled -> palette.muted.copy(alpha = 0.55f)
+        danger -> palette.danger
+        else -> palette.onAccentSoft
+    }
+    Row(
+        modifier = modifier
+            .height(42.dp)
+            .pressBounce(interaction, pressedScale = 0.96f, enabled = enabled)
+            .clip(VideoShapes.Tile)
+            .background(background)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = palette.accent.copy(alpha = 0.14f)),
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(17.dp),
+            tint = contentColor,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 删除确认对话框：确认后进入 ViewModel 的删除流程（Android 11+ 会再弹系统确认）。 */
+@Composable
+private fun DeleteVideosDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceHigh,
+        titleContentColor = palette.text,
+        textContentColor = palette.muted,
+        title = {
+            Text(
+                text = if (count == 1) "删除这个视频？" else "删除 $count 个视频？",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.text,
+            )
+        },
+        text = {
+            Text(
+                text = "将从设备存储中永久删除选中的视频文件，相关播放记录也会一并清除。此操作无法撤销；" +
+                    "Android 11 及以上会再弹出系统确认。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.muted,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(text = "删除", style = MaterialTheme.typography.labelLarge, color = palette.danger)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "取消", style = MaterialTheme.typography.labelLarge, color = palette.muted)
+            }
+        },
+    )
+}
+
+/** 重命名输入对话框：只改基础名并保留原扩展名；校验失败时显示 [error]。 */
+@Composable
+private fun RenameVideoDialog(
+    target: RenameTarget,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var input by remember(target.videoId, target.currentName) { mutableStateOf(target.currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceHigh,
+        titleContentColor = palette.text,
+        textContentColor = palette.muted,
+        title = {
+            Text(
+                text = "重命名",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.text,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = if (target.extension.isNotEmpty()) {
+                        "只修改显示名称，扩展名 ${target.extension} 会保留。"
+                    } else {
+                        "只修改视频的显示名称，文件扩展名不变。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(VideoShapes.Tile)
+                        .background(palette.surfaceAlt)
+                        .border(
+                            width = 1.dp,
+                            color = if (error != null) palette.danger else palette.hairline,
+                            shape = VideoShapes.Tile,
+                        )
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.text),
+                        cursorBrush = SolidColor(palette.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboard?.hide()
+                                onSubmit(input)
+                            },
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (input.isEmpty()) {
+                                    Text(
+                                        text = target.currentName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.muted.copy(alpha = 0.7f),
+                                        maxLines = 1,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+                }
+                if (error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.danger,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    keyboard?.hide()
+                    onSubmit(input)
+                },
+            ) {
+                Text(text = "保存", style = MaterialTheme.typography.labelLarge, color = palette.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    keyboard?.hide()
+                    onDismiss()
+                },
+            ) {
+                Text(text = "取消", style = MaterialTheme.typography.labelLarge, color = palette.muted)
+            }
+        },
+    )
 }
 
 // ---------- 各页签内容 ----------
@@ -568,6 +951,7 @@ private fun AllTabContent(
     state: VideoUiState,
     historyById: Map<Long, HistoryEntry>,
     listState: LazyListState,
+    selection: SelectionUi,
     onPlay: (VideoItem) -> Unit,
 ) {
     // 跨日期分组的全局序号，用于卡片错峰入场
@@ -602,6 +986,7 @@ private fun AllTabContent(
                     VideoCard(
                         video = video,
                         progress = historyById[video.id],
+                        selection = selection,
                         onClick = { onPlay(video) },
                         modifier = Modifier
                             .animateItem()
@@ -615,6 +1000,7 @@ private fun AllTabContent(
                 VideoCard(
                     video = video,
                     progress = historyById[video.id],
+                    selection = selection,
                     onClick = { onPlay(video) },
                     modifier = Modifier
                         .animateItem()
@@ -661,6 +1047,7 @@ private fun FoldersTabContent(
 private fun RecentTabContent(
     state: VideoUiState,
     listState: LazyListState,
+    selection: SelectionUi,
     onClearHistory: () -> Unit,
     onRemoveHistory: (Long) -> Unit,
     onPlay: (VideoItem) -> Unit,
@@ -689,25 +1076,27 @@ private fun RecentTabContent(
                 color = palette.muted,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = "清空历史",
-                style = MaterialTheme.typography.labelLarge,
-                color = palette.danger,
-                modifier = Modifier
-                    .pressBounce(clearInteraction, pressedScale = 0.96f)
-                    .clip(VideoShapes.Pill)
-                    .clickable(
-                        interactionSource = clearInteraction,
-                        indication = ripple(color = palette.danger.copy(alpha = 0.15f)),
-                        role = Role.Button,
-                        onClick = {
-                            haptics.tick()
-                            onClearHistory()
-                        },
-                    )
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .semantics { contentDescription = "清空播放历史" },
-            )
+            if (!selection.active) {
+                Text(
+                    text = "清空历史",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.danger,
+                    modifier = Modifier
+                        .pressBounce(clearInteraction, pressedScale = 0.96f)
+                        .clip(VideoShapes.Pill)
+                        .clickable(
+                            interactionSource = clearInteraction,
+                            indication = ripple(color = palette.danger.copy(alpha = 0.15f)),
+                            role = Role.Button,
+                            onClick = {
+                                haptics.tick()
+                                onClearHistory()
+                            },
+                        )
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "清空播放历史" },
+                )
+            }
         }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -718,6 +1107,7 @@ private fun RecentTabContent(
             itemsIndexed(items = state.recent, key = { _, item -> item.video.id }) { index, item ->
                 RecentCard(
                     item = item,
+                    selection = selection,
                     onClick = { onPlay(item.video) },
                     onRemove = { onRemoveHistory(item.video.id) },
                     modifier = Modifier
@@ -734,6 +1124,7 @@ private fun SearchContent(
     state: VideoUiState,
     historyById: Map<Long, HistoryEntry>,
     listState: LazyListState,
+    selection: SelectionUi,
     onPlay: (VideoItem) -> Unit,
 ) {
     val query = state.query
@@ -767,6 +1158,7 @@ private fun SearchContent(
                 VideoCard(
                     video = video,
                     progress = historyById[video.id],
+                    selection = selection,
                     onClick = { onPlay(video) },
                     modifier = Modifier
                         .animateItem()
@@ -782,6 +1174,7 @@ private fun FolderDetailList(
     videos: List<VideoItem>,
     historyById: Map<Long, HistoryEntry>,
     listState: LazyListState,
+    selection: SelectionUi,
     onPlay: (VideoItem) -> Unit,
 ) {
     if (videos.isEmpty()) {
@@ -802,6 +1195,7 @@ private fun FolderDetailList(
             VideoCard(
                 video = video,
                 progress = historyById[video.id],
+                selection = selection,
                 onClick = { onPlay(video) },
                 modifier = Modifier
                     .animateItem()
@@ -813,11 +1207,13 @@ private fun FolderDetailList(
 
 // ---------- 卡片 ----------
 
-/** 视频卡片：左侧缩略图（时长角标 + 观看进度），右侧标题与「清晰度 · 大小 · 目录」。 */
+/** 视频卡片：左侧缩略图（时长角标 + 观看进度），右侧标题与「清晰度 · 大小 · 目录」；多选态下可点按勾选。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoCard(
     video: VideoItem,
     progress: HistoryEntry?,
+    selection: SelectionUi,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -825,21 +1221,30 @@ private fun VideoCard(
     val haptics = rememberHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val shownProgress = progress?.takeIf { it.positionMs > 0L }
+    val selected = selection.isSelected(video.id)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .pressBounce(interactionSource, pressedScale = 0.97f)
             .clip(VideoShapes.Card)
-            .background(palette.surface)
-            .clickable(
+            .background(if (selected) palette.accentSoft else palette.surface)
+            .then(if (selected) Modifier.border(1.5.dp, palette.accent, VideoShapes.Card) else Modifier)
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = palette.accent.copy(alpha = 0.14f)),
                 role = Role.Button,
                 onClick = {
                     haptics.tick()
-                    onClick()
+                    if (selection.active) selection.onToggle(video.id) else onClick()
+                },
+                onLongClick = {
+                    if (!selection.active) {
+                        haptics.longPress()
+                        selection.onLongPress(video.id)
+                    }
                 },
             )
+            .semantics { if (selection.active) this.selected = selected }
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -865,6 +1270,12 @@ private fun VideoCard(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 5.dp),
+                )
+            }
+            if (selection.active) {
+                SelectionMark(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
                 )
             }
         }
@@ -971,10 +1382,38 @@ private fun FolderCard(
     }
 }
 
-/** 最近播放卡片：缩略图底部进度条 + 标题 + 观看状态 + 进度与时间，右侧可单独移除记录。 */
+/** 多选勾选标记：未选中为半透明深色圆底 + 白边，选中为强调色圆底 + 白勾。 */
+@Composable
+private fun SelectionMark(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalVideoPalette.current
+    Box(
+        modifier = modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(if (selected) palette.accent else Color(0x99000000))
+            .border(1.5.dp, if (selected) Color.Transparent else Color.White, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = VideoIcons.Check,
+                contentDescription = "已选中",
+                modifier = Modifier.size(14.dp),
+                tint = palette.onAccent,
+            )
+        }
+    }
+}
+
+/** 最近播放卡片：缩略图底部进度条 + 标题 + 观看状态 + 进度与时间，右侧可单独移除记录；多选态下支持点按勾选。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentCard(
     item: RecentItem,
+    selection: SelectionUi,
     onClick: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
@@ -985,6 +1424,7 @@ private fun RecentCard(
     val removeInteraction = remember { MutableInteractionSource() }
     val video = item.video
     val entry = item.entry
+    val selected = selection.isSelected(video.id)
     val status = when {
         entry.finished -> "已看完"
         entry.hasResumeProgress -> "已看 ${entry.percent}%"
@@ -996,16 +1436,24 @@ private fun RecentCard(
             .fillMaxWidth()
             .pressBounce(interactionSource, pressedScale = 0.97f)
             .clip(VideoShapes.Card)
-            .background(palette.surface)
-            .clickable(
+            .background(if (selected) palette.accentSoft else palette.surface)
+            .then(if (selected) Modifier.border(1.5.dp, palette.accent, VideoShapes.Card) else Modifier)
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = palette.accent.copy(alpha = 0.14f)),
                 role = Role.Button,
                 onClick = {
                     haptics.tick()
-                    onClick()
+                    if (selection.active) selection.onToggle(video.id) else onClick()
+                },
+                onLongClick = {
+                    if (!selection.active) {
+                        haptics.longPress()
+                        selection.onLongPress(video.id)
+                    }
                 },
             )
+            .semantics { if (selection.active) this.selected = selected }
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1030,6 +1478,12 @@ private fun RecentCard(
                     .fillMaxWidth()
                     .padding(horizontal = 6.dp, vertical = 5.dp),
             )
+            if (selection.active) {
+                SelectionMark(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
@@ -1056,36 +1510,38 @@ private fun RecentCard(
                 maxLines = 1,
             )
         }
-        Icon(
-            imageVector = VideoIcons.Play,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = palette.accent,
-        )
-        Spacer(Modifier.width(4.dp))
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .pressBounce(removeInteraction, pressedScale = 0.9f)
-                .clip(VideoShapes.Pill)
-                .clickable(
-                    interactionSource = removeInteraction,
-                    indication = ripple(color = palette.danger.copy(alpha = 0.15f)),
-                    role = Role.Button,
-                    onClick = {
-                        haptics.tick()
-                        onRemove()
-                    },
-                )
-                .semantics { contentDescription = "移除播放记录" },
-            contentAlignment = Alignment.Center,
-        ) {
+        if (!selection.active) {
             Icon(
-                imageVector = VideoIcons.Close,
+                imageVector = VideoIcons.Play,
                 contentDescription = null,
-                modifier = Modifier.size(15.dp),
-                tint = palette.muted,
+                modifier = Modifier.size(16.dp),
+                tint = palette.accent,
             )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .pressBounce(removeInteraction, pressedScale = 0.9f)
+                    .clip(VideoShapes.Pill)
+                    .clickable(
+                        interactionSource = removeInteraction,
+                        indication = ripple(color = palette.danger.copy(alpha = 0.15f)),
+                        role = Role.Button,
+                        onClick = {
+                            haptics.tick()
+                            onRemove()
+                        },
+                    )
+                    .semantics { contentDescription = "移除播放记录" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = VideoIcons.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = palette.muted,
+                )
+            }
         }
     }
 }
