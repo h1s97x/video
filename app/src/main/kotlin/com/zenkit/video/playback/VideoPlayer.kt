@@ -16,6 +16,14 @@ data class EmbeddedTextTrack(
     val selected: Boolean = false,
 )
 
+/** 视频容器内嵌音轨的描述（多语言 / 多声道影片可切换）。 */
+data class EmbeddedAudioTrack(
+    val id: String,
+    val label: String,
+    val language: String? = null,
+    val selected: Boolean = false,
+)
+
 /**
  * 播放内核对外暴露的不可变快照，界面与 ViewModel 只读它来渲染。
  * 下标、时长、宽高比、帧率、错误信息都在这里，避免界面直接接触 ExoPlayer 类型。
@@ -36,6 +44,8 @@ data class PlayerSnapshot(
     val embeddedTracks: List<EmbeddedTextTrack> = emptyList(),
     /** 当前时刻内嵌字幕显示的文本（未选中或本时刻无字幕时为 null）。 */
     val embeddedCue: String? = null,
+    /** 当前视频的内嵌音轨列表（容器内封音轨）。 */
+    val audioTracks: List<EmbeddedAudioTrack> = emptyList(),
 ) {
     val currentVideo: VideoItem? get() = queue.getOrNull(index)
     val hasQueue: Boolean get() = currentVideo != null
@@ -73,6 +83,9 @@ interface VideoPlayer {
 
     /** 选择内嵌字幕轨（传 null 关闭内嵌字幕）；默认实现忽略，便于测试替身使用。 */
     fun selectEmbeddedTrack(trackId: String?) {}
+
+    /** 切换内嵌音轨（传 null 恢复内核自动选择）；默认实现忽略，便于测试替身使用。 */
+    fun selectAudioTrack(trackId: String?) {}
 
     /** 是否在每个媒体项播完处暂停而不自动切到下一项（睡眠定时「播完本视频」）；默认实现忽略，便于测试替身使用。 */
     fun setPauseAtEndOfMediaItems(enabled: Boolean) {}

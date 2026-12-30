@@ -17,6 +17,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.zenkit.video.domain.VideoItem
+import com.zenkit.video.domain.playback.AudioTrackLabel
 import com.zenkit.video.domain.playback.PlaybackQueue
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
@@ -26,6 +27,7 @@ import com.zenkit.video.domain.playback.VideoScaleMode
  * 基于 Media3 ExoPlayer 的播放内核（支持后台播放，由 [PlaybackService] 提供前台服务、媒体会话与通知栏控制）。
  * - 懒创建 ExoPlayer；音频属性按媒体 / 影片设置并自动处理音频焦点与耳机拔出暂停
  * - 队列内自动连播由 ExoPlayer 完成，循环模式映射为 REPEAT_MODE_OFF / ALL / ONE
+ * - 支持内嵌字幕轨与多音轨切换，轨道变化时重建 id 绑定，切换视频时清空选择
  * - 队列开始播放时启动 [PlaybackService]，队列清空（停止 / 退出播放器）时停止服务
  * - 快照字段只在值变化时通知监听器；回调都发生在主线程
  */
@@ -46,6 +48,9 @@ class ExoPlayerVideoPlayer(
 
     /** 内嵌轨 id → (TrackGroup, 轨下标)，在 onTracksChanged 时重建。 */
     private var textTrackBindings: Map<String, Pair<TrackGroup, Int>> = emptyMap()
+
+    /** 内嵌音轨 id → (TrackGroup, 轨下标)，在 onTracksChanged 时重建；切歌或重开队列时清空。 */
+    private var audioTrackBindings: Map<String, Pair<TrackGroup, Int>> = emptyMap()
 
     /** 是否在当前媒体项播完处暂停（睡眠定时「播完本视频」）；内核懒创建时也要恢复该设置。 */
     private var pauseAtEndOfMediaItems = false
@@ -140,8 +145,10 @@ class ExoPlayerVideoPlayer(
         val repeatMode = snapshotState.repeatMode
         selectedEmbeddedId = null
         textTrackBindings = emptyMap()
+        audioTrackBindings = emptyMap()
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
         snapshotState = PlayerSnapshot(
@@ -191,6 +198,7 @@ class ExoPlayerVideoPlayer(
         exo?.clearMediaItems()
         selectedEmbeddedId = null
         textTrackBindings = emptyMap()
+        audioTrackBindings = emptyMap()
         val reset = PlayerSnapshot(speed = snapshotState.speed, repeatMode = snapshotState.repeatMode)
         if (reset != snapshotState) {
             snapshotState = reset
@@ -319,6 +327,25 @@ class ExoPlayerVideoPlayer(
         player?.setPauseAtEndOfMediaItems(enabled)
     }
 
+    override fun selectAudioTrack(trackId: String?) {
+        val exo = player ?: return
+        if (trackId == null) {
+            // 恢复自动选择：清掉音轨覆盖，由内核按系统语言等默认规则选轨
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .build()
+            update { state -> state.copy(audioTracks = state.audioTracks.map { it.copy(selected = false) }) }
+            return
+        }
+        val binding = audioTrackBindings[trackId] ?: return
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(binding.first, binding.second))
+            .build()
+        update { state ->
+            state.copy(audioTracks = state.audioTracks.map { it.copy(selected = it.id == trackId) })
+        }
+    }
+
     override fun currentPositionMs(): Long {
         val exo = player ?: return 0L
         val position = exo.currentPosition.coerceAtLeast(0L)
@@ -333,6 +360,7 @@ class ExoPlayerVideoPlayer(
         listeners.clear()
         selectedEmbeddedId = null
         textTrackBindings = emptyMap()
+        audioTrackBindings = emptyMap()
         snapshotState = PlayerSnapshot()
         if (serviceStarted) {
             serviceStarted = false
@@ -399,12 +427,14 @@ class ExoPlayerVideoPlayer(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            // 切换视频：清空内嵌字幕选择与显示，等待新视频轨道信息
-            if (selectedEmbeddedId != null) {
+            // 切换视频：清空内嵌字幕选择与音轨选择，等待新视频轨道信息
+            if (selectedEmbeddedId != null || audioTrackBindings.isNotEmpty()) {
                 selectedEmbeddedId = null
+                audioTrackBindings = emptyMap()
                 player?.let { exo ->
                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                         .build()
                 }
@@ -412,7 +442,11 @@ class ExoPlayerVideoPlayer(
             val id = mediaItem?.mediaId?.toLongOrNull() ?: return
             update { state ->
                 val index = state.queue.indexOfFirst { it.id == id }
-                if (index < 0 || index == state.index) return@update state
+                if (index < 0) return@update state
+                if (index == state.index) {
+                    if (state.audioTracks.isEmpty()) return@update state
+                    return@update state.copy(audioTracks = emptyList())
+                }
                 val video = state.queue[index]
                 state.copy(
                     index = index,
@@ -423,6 +457,7 @@ class ExoPlayerVideoPlayer(
                     isPlaying = true,
                     error = null,
                     embeddedCue = null,
+                    audioTracks = emptyList(),
                 )
             }
         }
@@ -431,29 +466,55 @@ class ExoPlayerVideoPlayer(
             val frameRate = currentVideoFrameRate(tracks)
             val bindings = LinkedHashMap<String, Pair<TrackGroup, Int>>()
             val infos = ArrayList<EmbeddedTextTrack>()
+            val audioBindings = LinkedHashMap<String, Pair<TrackGroup, Int>>()
+            val audioInfos = ArrayList<EmbeddedAudioTrack>()
             var groupIndex = 0
             var unnamed = 0
+            var audioOrdinal = 0
             for (group in tracks.groups) {
-                if (group.type == C.TRACK_TYPE_TEXT) {
-                    for (trackIndex in 0 until group.length) {
-                        val format = group.getTrackFormat(trackIndex)
-                        val id = "embedded-$groupIndex-$trackIndex"
-                        val language = format.language?.takeIf { it.isNotBlank() }
-                        val label = format.label?.takeIf { it.isNotBlank() }
-                            ?: language
-                            ?: "内嵌字幕 ${++unnamed}"
-                        bindings[id] = group.mediaTrackGroup to trackIndex
-                        infos += EmbeddedTextTrack(
-                            id = id,
-                            label = label,
-                            language = language,
-                            selected = id == selectedEmbeddedId || group.isTrackSelected(trackIndex),
-                        )
+                when (group.type) {
+                    C.TRACK_TYPE_TEXT -> {
+                        for (trackIndex in 0 until group.length) {
+                            val format = group.getTrackFormat(trackIndex)
+                            val id = "embedded-$groupIndex-$trackIndex"
+                            val language = format.language?.takeIf { it.isNotBlank() }
+                            val label = format.label?.takeIf { it.isNotBlank() }
+                                ?: language
+                                ?: "内嵌字幕 ${++unnamed}"
+                            bindings[id] = group.mediaTrackGroup to trackIndex
+                            infos += EmbeddedTextTrack(
+                                id = id,
+                                label = label,
+                                language = language,
+                                selected = id == selectedEmbeddedId || group.isTrackSelected(trackIndex),
+                            )
+                        }
+                    }
+                    C.TRACK_TYPE_AUDIO -> {
+                        for (trackIndex in 0 until group.length) {
+                            val format = group.getTrackFormat(trackIndex)
+                            val id = "audio-$groupIndex-$trackIndex"
+                            val language = format.language?.takeIf { it.isNotBlank() }
+                            val label = AudioTrackLabel.describe(
+                                label = format.label,
+                                language = language,
+                                channelCount = format.channelCount,
+                                ordinal = ++audioOrdinal,
+                            )
+                            audioBindings[id] = group.mediaTrackGroup to trackIndex
+                            audioInfos += EmbeddedAudioTrack(
+                                id = id,
+                                label = label,
+                                language = language,
+                                selected = group.isTrackSelected(trackIndex),
+                            )
+                        }
                     }
                 }
                 groupIndex++
             }
             textTrackBindings = bindings
+            audioTrackBindings = audioBindings
             if (selectedEmbeddedId != null && selectedEmbeddedId !in bindings) {
                 selectedEmbeddedId = null
             }
@@ -462,6 +523,7 @@ class ExoPlayerVideoPlayer(
                     frameRate = frameRate,
                     embeddedTracks = infos.map { it.copy(selected = it.id == selectedEmbeddedId) },
                     embeddedCue = if (selectedEmbeddedId == null) null else state.embeddedCue,
+                    audioTracks = audioInfos,
                 )
             }
         }

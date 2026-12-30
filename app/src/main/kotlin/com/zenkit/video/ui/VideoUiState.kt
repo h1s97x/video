@@ -19,6 +19,7 @@ import com.zenkit.video.domain.subtitle.SubtitleCue
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOutline
 import com.zenkit.video.domain.subtitle.SubtitleTextColor
+import com.zenkit.video.playback.EmbeddedAudioTrack
 import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 
@@ -102,6 +103,8 @@ data class PlayerRoute(
     val selectedEmbeddedTrackId: String? = null,
     /** 当前时刻内嵌字幕文本；仅在选中内嵌轨时有值。 */
     val embeddedCue: String? = null,
+    /** 当前视频的内嵌音轨列表（来自播放内核快照）。 */
+    val audioTracks: List<EmbeddedAudioTrack> = emptyList(),
     /** A-B 片段循环状态（当前视频有效；切换视频或退出播放器后清空）。 */
     val abLoop: AbLoopState = AbLoopState.NONE,
     /** 睡眠定时状态：限时倒计时或「播完本视频」，跨视频保留直到触发、关闭或退出播放器。 */
@@ -118,6 +121,7 @@ data class PlayerRoute(
     val externalSubtitleActive: Boolean get() = !embeddedActive && subtitle.hasTrack && subtitle.visible
     val hasVisibleSubtitle: Boolean get() = embeddedActive || externalSubtitleActive
     val hasAnySubtitle: Boolean get() = embeddedActive || subtitle.hasTrack
+    val hasMultipleAudio: Boolean get() = audioTracks.size > 1
 }
 
 /** 重命名对话框目标：当前基础名与需要保留的原扩展名。 */

@@ -946,6 +946,13 @@ class VideoViewModel(
         runCatching { player.selectEmbeddedTrack(null) }
     }
 
+    /** 切换内嵌音轨（传 null 恢复内核自动选择）；未知音轨 id 忽略。 */
+    fun selectAudioTrack(trackId: String?) {
+        val route = _state.value.player ?: return
+        if (trackId != null && route.audioTracks.none { it.id == trackId }) return
+        runCatching { player.selectAudioTrack(trackId) }
+    }
+
     /** 手动选择字幕文件（系统文件选择器返回的 content URI）：已有外挂轨时追加并选中新轨，并记住该视频的选择。 */
     fun loadSubtitleFromUri(uri: String, displayName: String) {
         val route = _state.value.player ?: return
@@ -1318,6 +1325,7 @@ class VideoViewModel(
             embeddedTracks = snapshot.embeddedTracks,
             selectedEmbeddedTrackId = embeddedTrackId,
             embeddedCue = if (embeddedTrackId != null) snapshot.embeddedCue else null,
+            audioTracks = snapshot.audioTracks,
             abLoop = if (isNewVideo) AbLoopState.NONE else prev?.abLoop ?: AbLoopState.NONE,
             sleepTimer = sleepTimer,
             sleepTimerFired = sleepTimerFired,

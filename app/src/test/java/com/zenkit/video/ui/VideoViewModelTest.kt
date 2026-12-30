@@ -20,6 +20,7 @@ import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOutline
 import com.zenkit.video.domain.subtitle.SubtitleTextColor
+import com.zenkit.video.playback.EmbeddedAudioTrack
 import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
@@ -288,6 +289,7 @@ class VideoViewModelTest {
                     phase = PlaybackPhase.BUFFERING,
                     isPlaying = true,
                     error = null,
+                    audioTracks = emptyList(),
                 ),
             )
         }
@@ -324,6 +326,11 @@ class VideoViewModelTest {
             calls += "pauseAtEnd:$enabled"
         }
 
+        override fun selectAudioTrack(trackId: String?) {
+            calls += "selectAudio:$trackId"
+            emit(snapshot.copy(audioTracks = snapshot.audioTracks.map { it.copy(selected = it.id == trackId) }))
+        }
+
         override fun currentPositionMs(): Long = positionMs
 
         override fun release() {
@@ -347,6 +354,7 @@ class VideoViewModelTest {
                     phase = PlaybackPhase.BUFFERING,
                     isPlaying = true,
                     error = null,
+                    audioTracks = emptyList(),
                 ),
             )
         }
@@ -379,6 +387,11 @@ class VideoViewModelTest {
         /** 模拟内核解析到当前视频轨帧率。 */
         fun setFrameRate(fps: Float) {
             emit(snapshot.copy(frameRate = fps))
+        }
+
+        /** 模拟内核解析到当前视频的内嵌音轨。 */
+        fun setAudioTracks(tracks: List<EmbeddedAudioTrack>) {
+            emit(snapshot.copy(audioTracks = tracks))
         }
     }
 
@@ -989,6 +1002,77 @@ class VideoViewModelTest {
         env.vm.setSleepTimer(SleepTimerOption.OFF)
         assertEquals(SleepTimerState.NONE, env.vm.state.value.player?.sleepTimer)
         assertFalse(env.vm.state.value.player?.sleepTimer?.active ?: true)
+    }
+
+    // ---------- 多音轨切换 ----------
+
+    @Test
+    fun selectAudioTrackSwitchesSelectionAndRestoresAuto() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.setAudioTracks(
+            listOf(
+                EmbeddedAudioTrack("audio-0-0", "中文 · 立体声", "zh", selected = true),
+                EmbeddedAudioTrack("audio-0-1", "英语 · 5.1 声道", "en", selected = false),
+            ),
+        )
+        assertTrue(env.vm.state.value.player?.hasMultipleAudio ?: false)
+        assertEquals(listOf(true, false), env.vm.state.value.player?.audioTracks?.map { it.selected })
+
+        env.vm.selectAudioTrack("audio-0-1")
+        assertEquals("selectAudio:audio-0-1", env.player.calls.last())
+        assertEquals(listOf(false, true), env.vm.state.value.player?.audioTracks?.map { it.selected })
+
+        // 恢复自动选择：所有轨道都不再标记为手动选中
+        env.vm.selectAudioTrack(null)
+        assertEquals("selectAudio:null", env.player.calls.last())
+        assertTrue(env.vm.state.value.player?.audioTracks?.none { it.selected } ?: false)
+    }
+
+    @Test
+    fun selectAudioTrackIgnoresUnknownIdAndMissingPlayer() {
+        val idle = newEnv(videos = listOf(sampleVideo(1)))
+        idle.vm.selectAudioTrack("audio-0-0")
+        assertNull(idle.vm.state.value.player)
+
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.setAudioTracks(listOf(EmbeddedAudioTrack("audio-0-0", "中文", "zh", selected = true)))
+        env.player.calls.clear()
+
+        env.vm.selectAudioTrack("audio-9-9")
+        assertTrue(env.player.calls.isEmpty())
+        assertFalse(env.vm.state.value.player?.hasMultipleAudio ?: true)
+    }
+
+    @Test
+    fun audioTracksResetWhenVideoChanges() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L), sampleVideo(2, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.setAudioTracks(
+            listOf(
+                EmbeddedAudioTrack("audio-0-0", "中文", "zh", selected = true),
+                EmbeddedAudioTrack("audio-0-1", "英语", "en", selected = false),
+            ),
+        )
+        env.vm.selectAudioTrack("audio-0-1")
+        assertTrue(env.vm.state.value.player?.audioTracks?.isNotEmpty() ?: false)
+
+        // 自动连播切到下一个视频：旧音轨列表清空，等待新视频的轨道信息
+        env.player.autoAdvanceTo(0)
+        assertTrue(env.vm.state.value.player?.audioTracks.isNullOrEmpty())
+        assertFalse(env.vm.state.value.player?.hasMultipleAudio ?: true)
+
+        // 新视频解析出单条音轨：不显示音轨入口
+        env.player.setAudioTracks(listOf(EmbeddedAudioTrack("audio-0-0", "中文 · 立体声", "zh", selected = true)))
+        assertEquals(1, env.vm.state.value.player?.audioTracks?.size)
+        assertFalse(env.vm.state.value.player?.hasMultipleAudio ?: true)
     }
 
     @Test

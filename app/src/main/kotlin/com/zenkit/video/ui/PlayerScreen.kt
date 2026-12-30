@@ -132,6 +132,7 @@ import com.zenkit.video.domain.subtitle.SubtitleOffset
 import com.zenkit.video.domain.subtitle.SubtitleOutline
 import com.zenkit.video.domain.subtitle.SubtitleTextColor
 import com.zenkit.video.domain.subtitle.SubtitleTrack
+import com.zenkit.video.playback.EmbeddedAudioTrack
 import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.VideoSurfaceHost
@@ -147,7 +148,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /** 播放器底部弹出的设置面板。 */
-private enum class PlayerSheet { SPEED, QUEUE, SUBTITLE, TIMER }
+private enum class PlayerSheet { SPEED, QUEUE, SUBTITLE, TIMER, AUDIO }
 
 /** 拖动 / 双击时屏幕上方短暂出现的提示（进度 / 亮度 / 音量）。 */
 private data class PlayerHud(val icon: ImageVector?, val label: String, val fraction: Float?)
@@ -160,7 +161,7 @@ private val SeekPreviewBubbleWidth = 132.dp
  * - 黑底 + 按视频宽高比自适应的 SurfaceView，控制层全部自绘（无 media3-ui）
  * - 手势：单击显隐控制、双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停、长按 2 倍速；
  *   横滑调进度、左半屏竖滑调亮度、右半屏竖滑调音量
- * - 底部控制：进度条、倍速、画面比例、循环模式、A-B 循环、睡眠定时、字幕、播放队列；字幕外挂 SRT 叠加显示，可调时间偏移
+ * - 底部控制：进度条、倍速、画面比例、循环模式、A-B 循环、睡眠定时、字幕、音轨（多音轨时）、播放队列；字幕外挂 SRT 叠加显示，可调时间偏移
  * - 进入播放器隐藏系统栏并保持常亮，退出时恢复亮度、系统栏与竖屏方向
  * - 画中画（inPip）：隐藏控制层、手势与提示，只保留画面与字幕；退出小窗恢复控制层
  */
@@ -1072,6 +1073,15 @@ fun PlayerScreen(
                         active = route.sleepTimer.active,
                         onClick = { sheet = PlayerSheet.TIMER },
                     )
+                    if (route.hasMultipleAudio) {
+                        val audioIndex = route.audioTracks.indexOfFirst { it.selected }
+                        GlassChip(
+                            text = if (audioIndex >= 0) "音轨 ${audioIndex + 1}" else "音轨",
+                            icon = VideoIcons.Speaker,
+                            active = false,
+                            onClick = { sheet = PlayerSheet.AUDIO },
+                        )
+                    }
                     GlassChip(
                         text = when {
                             !route.hasAnySubtitle -> "字幕"
@@ -1259,6 +1269,15 @@ fun PlayerScreen(
                         onOffsetReset = viewModel::resetSubtitleOffset,
                         allFilesAccess = allFilesAccess,
                         onRequestAllFilesAccess = requestAllFilesAccess,
+                    )
+                    PlayerSheet.AUDIO -> AudioSheet(
+                        tracks = route.audioTracks,
+                        onSelect = { track ->
+                            viewModel.selectAudioTrack(track.id)
+                            haptics.confirm()
+                            sheet = null
+                            hud = PlayerHud(icon = VideoIcons.Speaker, label = "音轨：${track.label}", fraction = null)
+                        },
                     )
                 }
             }
@@ -1754,6 +1773,82 @@ private fun SpeedSheet(
                     )
                 }
             }
+        }
+    }
+}
+
+/** 内嵌音轨列表：多语言 / 多声道影片可在此切换，当前项高亮且不可重复点击。 */
+@Composable
+private fun AudioSheet(
+    tracks: List<EmbeddedAudioTrack>,
+    onSelect: (EmbeddedAudioTrack) -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+    ) {
+        Text(
+            text = "音轨",
+            style = MaterialTheme.typography.titleLarge,
+            color = palette.text,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "视频文件自带 ${tracks.size} 条音轨，点按立即切换",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        tracks.forEach { track ->
+            val selected = track.selected
+            val interaction = remember(track.id) { MutableInteractionSource() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressBounce(interaction, pressedScale = 0.97f)
+                    .clip(VideoShapes.Inset)
+                    .background(if (selected) palette.accentSoft else Color.Transparent)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
+                        enabled = !selected,
+                        role = Role.Button,
+                        onClick = {
+                            haptics.tick()
+                            onSelect(track)
+                        },
+                    )
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.label,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (selected) palette.onAccentSoft else palette.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "内嵌音轨",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.muted,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = if (selected) "当前" else "切换",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) palette.accent else palette.muted,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
