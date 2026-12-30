@@ -122,6 +122,8 @@ import com.zenkit.video.domain.gesture.TapZone
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.SeekPreviewPolicy
+import com.zenkit.video.domain.playback.SleepTimerOption
+import com.zenkit.video.domain.playback.SleepTimerPolicy
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleAlignment
 import com.zenkit.video.domain.subtitle.SubtitleBackground
@@ -145,7 +147,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /** 播放器底部弹出的设置面板。 */
-private enum class PlayerSheet { SPEED, QUEUE, SUBTITLE }
+private enum class PlayerSheet { SPEED, QUEUE, SUBTITLE, TIMER }
 
 /** 拖动 / 双击时屏幕上方短暂出现的提示（进度 / 亮度 / 音量）。 */
 private data class PlayerHud(val icon: ImageVector?, val label: String, val fraction: Float?)
@@ -158,7 +160,7 @@ private val SeekPreviewBubbleWidth = 132.dp
  * - 黑底 + 按视频宽高比自适应的 SurfaceView，控制层全部自绘（无 media3-ui）
  * - 手势：单击显隐控制、双击左 / 右 / 中 = 快退 10 秒 / 快进 10 秒 / 播放暂停、长按 2 倍速；
  *   横滑调进度、左半屏竖滑调亮度、右半屏竖滑调音量
- * - 底部控制：进度条、倍速、画面比例、循环模式、A-B 循环、字幕、播放队列；字幕外挂 SRT 叠加显示，可调时间偏移
+ * - 底部控制：进度条、倍速、画面比例、循环模式、A-B 循环、睡眠定时、字幕、播放队列；字幕外挂 SRT 叠加显示，可调时间偏移
  * - 进入播放器隐藏系统栏并保持常亮，退出时恢复亮度、系统栏与竖屏方向
  * - 画中画（inPip）：隐藏控制层、手势与提示，只保留画面与字幕；退出小窗恢复控制层
  */
@@ -189,6 +191,7 @@ fun PlayerScreen(
 
     // ---------- 本地界面状态 ----------
     var positionMs by remember { mutableStateOf(0L) }
+    var timerNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var controlsVisible by remember { mutableStateOf(true) }
     var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
     var hud by remember { mutableStateOf<PlayerHud?>(null) }
@@ -220,6 +223,7 @@ fun PlayerScreen(
         while (true) {
             val pos = viewModel.currentPositionMs()
             if (dragMode != GestureMode.SEEK && dragFraction == null) positionMs = pos
+            timerNowMs = System.currentTimeMillis()
             viewModel.onPositionTick(pos)
             delay(250L)
         }
@@ -245,6 +249,17 @@ fun PlayerScreen(
 
     // 底部面板打开时，系统返回键先关闭面板而不是直接退出播放器
     BackHandler(enabled = sheet != null) { sheet = null }
+
+    // 睡眠定时触发：提示一次，并清除已消费的触发标记
+    LaunchedEffect(route.sleepTimerFired) {
+        val fired = route.sleepTimerFired ?: return@LaunchedEffect
+        hud = PlayerHud(
+            icon = VideoIcons.Timer,
+            label = if (fired == SleepTimerOption.END_OF_VIDEO) "本视频已播完，已停止播放" else "睡眠定时已到，已暂停播放",
+            fraction = null,
+        )
+        viewModel.consumeSleepTimerFired()
+    }
 
     // 首次进入播放器的手势引导层打开时，系统返回键先关闭引导层
     BackHandler(enabled = showGestureGuide && !inPip) { onDismissGestureGuide() }
@@ -1046,6 +1061,17 @@ fun PlayerScreen(
                             }
                         },
                     )
+                    val timerRemaining = SleepTimerPolicy.remainingMs(route.sleepTimer, timerNowMs)
+                    GlassChip(
+                        text = when {
+                            route.sleepTimer.option == SleepTimerOption.END_OF_VIDEO -> "定时 播完本视频"
+                            route.sleepTimer.option.isTimed -> "定时 ${VideoFormatter.formatDuration(timerRemaining)}"
+                            else -> "定时"
+                        },
+                        icon = VideoIcons.Timer,
+                        active = route.sleepTimer.active,
+                        onClick = { sheet = PlayerSheet.TIMER },
+                    )
                     GlassChip(
                         text = when {
                             !route.hasAnySubtitle -> "字幕"
@@ -1171,7 +1197,7 @@ fun PlayerScreen(
             }
         }
 
-        // 11. 倍速 / 队列 / 字幕面板
+        // 11. 倍速 / 睡眠定时 / 队列 / 字幕面板
         val currentSheet = sheet
         if (currentSheet != null && error == null && !inPip) {
             ModalBottomSheet(
@@ -1190,6 +1216,19 @@ fun PlayerScreen(
                             haptics.confirm()
                             sheet = null
                             hud = PlayerHud(null, "倍速 ${PlaybackSpeed.label(speed)}", null)
+                        },
+                    )
+                    PlayerSheet.TIMER -> SleepTimerSheet(
+                        current = route.sleepTimer.option,
+                        onSelect = { option ->
+                            viewModel.setSleepTimer(option)
+                            haptics.confirm()
+                            sheet = null
+                            hud = PlayerHud(
+                                icon = if (option == SleepTimerOption.OFF) null else VideoIcons.Timer,
+                                label = if (option == SleepTimerOption.OFF) "已关闭睡眠定时" else "睡眠定时：${option.label}",
+                                fraction = null,
+                            )
                         },
                     )
                     PlayerSheet.QUEUE -> QueueSheet(
@@ -1717,6 +1756,87 @@ private fun SpeedSheet(
             }
         }
     }
+}
+
+@Composable
+private fun SleepTimerSheet(
+    current: SleepTimerOption,
+    onSelect: (SleepTimerOption) -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+    ) {
+        Text(
+            text = "睡眠定时",
+            style = MaterialTheme.typography.titleLarge,
+            color = palette.text,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "倒计时从此刻开始，到点自动暂停播放；退出播放器后定时失效",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        (listOf(SleepTimerOption.OFF) + SleepTimerOption.CHOICES).forEach { option ->
+            val selected = option == current
+            val interaction = remember(option) { MutableInteractionSource() }
+            val haptics = rememberHaptics()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressBounce(interaction, pressedScale = 0.97f)
+                    .clip(VideoShapes.Inset)
+                    .background(if (selected) palette.accentSoft else Color.Transparent)
+                    .selectable(
+                        selected = selected,
+                        interactionSource = interaction,
+                        indication = ripple(color = palette.accent.copy(alpha = 0.15f)),
+                        role = Role.RadioButton,
+                        onClick = {
+                            if (selected) haptics.tick()
+                            onSelect(option)
+                        },
+                    )
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (option == SleepTimerOption.OFF) "关闭" else option.label,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (selected) palette.onAccentSoft else palette.text,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = sleepTimerHint(option),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+                if (selected) {
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = VideoIcons.Check,
+                        contentDescription = "当前定时",
+                        modifier = Modifier.size(18.dp),
+                        tint = palette.accent,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 睡眠定时某一项右侧的说明文案。 */
+private fun sleepTimerHint(option: SleepTimerOption): String = when (option) {
+    SleepTimerOption.OFF -> "不使用定时"
+    SleepTimerOption.END_OF_VIDEO -> "播完当前视频即暂停"
+    else -> "到点暂停播放"
 }
 
 @Composable

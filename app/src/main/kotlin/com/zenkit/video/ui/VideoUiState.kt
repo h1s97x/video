@@ -11,6 +11,8 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.playback.SleepTimerOption
+import com.zenkit.video.domain.playback.SleepTimerState
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleCue
@@ -102,6 +104,10 @@ data class PlayerRoute(
     val embeddedCue: String? = null,
     /** A-B 片段循环状态（当前视频有效；切换视频或退出播放器后清空）。 */
     val abLoop: AbLoopState = AbLoopState.NONE,
+    /** 睡眠定时状态：限时倒计时或「播完本视频」，跨视频保留直到触发、关闭或退出播放器。 */
+    val sleepTimer: SleepTimerState = SleepTimerState.NONE,
+    /** 睡眠定时刚触发时的选项（供界面提示一次）；提示消费后清空。 */
+    val sleepTimerFired: SleepTimerOption? = null,
 ) {
     val currentVideo: VideoItem? get() = queue.getOrNull(index)
     val hasQueue: Boolean get() = currentVideo != null

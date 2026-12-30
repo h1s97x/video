@@ -25,6 +25,9 @@ import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.ResumePolicy
+import com.zenkit.video.domain.playback.SleepTimerOption
+import com.zenkit.video.domain.playback.SleepTimerPolicy
+import com.zenkit.video.domain.playback.SleepTimerState
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleCue
@@ -139,6 +142,9 @@ class VideoViewModel(
 
     /** 当前视频已选中的内嵌字幕轨 id；切换视频 / 退出播放器时重置。 */
     private var embeddedTrackId: String? = null
+
+    /** 睡眠定时状态（与 [PlayerRoute.sleepTimer] 保持一致）；退出播放器 / 内核清空时收起。 */
+    private var sleepTimer: SleepTimerState = SleepTimerState.NONE
 
     private val playerListener: (PlayerSnapshot) -> Unit = { onPlayerSnapshot(it) }
 
@@ -664,6 +670,7 @@ class VideoViewModel(
         finishedRecordedForId = -1L
         boostActive = false
         embeddedTrackId = null
+        clearSleepTimer()
         _state.update { it.copy(player = null) }
         player.stop()
     }
@@ -805,6 +812,57 @@ class VideoViewModel(
             val route = s.player ?: return@update s
             s.copy(player = route.copy(scaleMode = mode))
         }
+    }
+
+    // ---------- 睡眠定时 ----------
+
+    /**
+     * 设置睡眠定时：[SleepTimerOption.OFF] 关闭；限时选项从此刻开始倒计时，到期暂停播放；
+     * 「播完本视频」在当前视频结束处暂停而不自动连播。
+     */
+    fun setSleepTimer(option: SleepTimerOption) {
+        if (_state.value.player == null) return
+        sleepTimer = SleepTimerPolicy.start(option, clock())
+        runCatching { player.setPauseAtEndOfMediaItems(option == SleepTimerOption.END_OF_VIDEO) }
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(sleepTimer = sleepTimer, sleepTimerFired = null))
+        }
+    }
+
+    /** 睡眠定时触发提示已展示后清除标记。 */
+    fun consumeSleepTimerFired() {
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            if (route.sleepTimerFired == null) s else s.copy(player = route.copy(sleepTimerFired = null))
+        }
+    }
+
+    /** 退出播放器或内核清空时收起睡眠定时，并关闭内核的「播完暂停」开关。 */
+    private fun clearSleepTimer() {
+        if (!sleepTimer.active) return
+        sleepTimer = SleepTimerState.NONE
+        runCatching { player.setPauseAtEndOfMediaItems(false) }
+    }
+
+    /** 限时睡眠定时到期：暂停播放并通知界面提示一次。 */
+    private fun fireTimedSleepTimer() {
+        val fired = sleepTimer.option
+        if (!fired.isTimed) return
+        sleepTimer = SleepTimerState.NONE
+        if (_state.value.player?.isPlaying == true) player.pause()
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(sleepTimer = SleepTimerState.NONE, sleepTimerFired = fired))
+        }
+    }
+
+    /** 当前快照是否处于「本项播完」：最后一项进入 ENDED，或内核按「播完暂停」停在片尾。 */
+    private fun isAtMediaEnd(snapshot: PlayerSnapshot): Boolean {
+        if (snapshot.phase == PlaybackPhase.ENDED) return true
+        if (snapshot.phase != PlaybackPhase.READY || snapshot.isPlaying) return false
+        if (snapshot.durationMs <= 0L) return false
+        return player.currentPositionMs() >= snapshot.durationMs
     }
 
     // ---------- 字幕 ----------
@@ -1089,11 +1147,16 @@ class VideoViewModel(
         }
     }
 
-    /** 播放器每秒（或每次刷新位置）调用：处理 A-B 循环跳转并节流写入播放历史，便于中断后续播。 */
+    /** 播放器每秒（或每次刷新位置）调用：处理 A-B 循环与睡眠定时，并节流写入播放历史，便于中断后续播。 */
     fun onPositionTick(positionMs: Long) {
         val route = _state.value.player ?: return
         val video = route.currentVideo ?: return
-        if (route.error != null || route.phase == PlaybackPhase.IDLE || route.phase == PlaybackPhase.ENDED) return
+        if (route.error != null) return
+        if (SleepTimerPolicy.isExpired(sleepTimer, clock())) {
+            fireTimedSleepTimer()
+            return
+        }
+        if (route.phase == PlaybackPhase.IDLE || route.phase == PlaybackPhase.ENDED) return
         val pos = positionMs.coerceAtLeast(0L)
         val loopTarget = AbLoopPolicy.loopTarget(route.abLoop, pos)
         if (loopTarget != null) {
@@ -1201,6 +1264,7 @@ class VideoViewModel(
             if (_state.value.player != null) _state.update { it.copy(player = null) }
             appliedVideoId = -1L
             embeddedTrackId = null
+            clearSleepTimer()
             return
         }
         val video = snapshot.currentVideo ?: return
@@ -1209,6 +1273,14 @@ class VideoViewModel(
         val isNewVideo = video.id != appliedVideoId
         var resumeFromMs = if (sameAsPrev) prev.resumeFromMs else 0L
         var subtitle = if (sameAsPrev) prev.subtitle else SubtitleState()
+        var sleepTimerFired = if (sameAsPrev) prev.sleepTimerFired else null
+
+        if (sleepTimer.option == SleepTimerOption.END_OF_VIDEO && isAtMediaEnd(snapshot)) {
+            // 睡眠定时「播完本视频」：最后一项进入 ENDED，或内核在片尾暂停（多集队列不再自动连播）
+            sleepTimerFired = SleepTimerOption.END_OF_VIDEO
+            sleepTimer = SleepTimerState.NONE
+            runCatching { player.setPauseAtEndOfMediaItems(false) }
+        }
 
         if (isNewVideo) {
             appliedVideoId = video.id
@@ -1247,6 +1319,8 @@ class VideoViewModel(
             selectedEmbeddedTrackId = embeddedTrackId,
             embeddedCue = if (embeddedTrackId != null) snapshot.embeddedCue else null,
             abLoop = if (isNewVideo) AbLoopState.NONE else prev?.abLoop ?: AbLoopState.NONE,
+            sleepTimer = sleepTimer,
+            sleepTimerFired = sleepTimerFired,
         )
         _state.update { it.copy(player = route) }
 

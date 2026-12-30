@@ -47,6 +47,9 @@ class ExoPlayerVideoPlayer(
     /** 内嵌轨 id → (TrackGroup, 轨下标)，在 onTracksChanged 时重建。 */
     private var textTrackBindings: Map<String, Pair<TrackGroup, Int>> = emptyMap()
 
+    /** 是否在当前媒体项播完处暂停（睡眠定时「播完本视频」）；内核懒创建时也要恢复该设置。 */
+    private var pauseAtEndOfMediaItems = false
+
     override val snapshot: PlayerSnapshot get() = snapshotState
 
     override fun addListener(listener: (PlayerSnapshot) -> Unit) {
@@ -88,6 +91,7 @@ class ExoPlayerVideoPlayer(
             .build()
         exo.setAudioAttributes(attributes, true)
         exo.setHandleAudioBecomingNoisy(true)
+        exo.setPauseAtEndOfMediaItems(pauseAtEndOfMediaItems)
         // 默认禁用文本渲染：内嵌字幕仅在用户主动选择轨道时开启
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -154,6 +158,7 @@ class ExoPlayerVideoPlayer(
         exo.setMediaItems(queue.map(::toMediaItem), index, 0L)
         exo.setPlaybackSpeed(sanitized)
         exo.repeatMode = repeatMode.toPlayerMode()
+        exo.setPauseAtEndOfMediaItems(pauseAtEndOfMediaItems)
         exo.prepare()
         exo.playWhenReady = true
         notifyListeners()
@@ -307,6 +312,11 @@ class ExoPlayerVideoPlayer(
                 embeddedCue = null,
             )
         }
+    }
+
+    override fun setPauseAtEndOfMediaItems(enabled: Boolean) {
+        pauseAtEndOfMediaItems = enabled
+        player?.setPauseAtEndOfMediaItems(enabled)
     }
 
     override fun currentPositionMs(): Long {

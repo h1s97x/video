@@ -12,6 +12,8 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackQueue
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
+import com.zenkit.video.domain.playback.SleepTimerOption
+import com.zenkit.video.domain.playback.SleepTimerState
 import com.zenkit.video.domain.playback.VideoScaleMode
 import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleFile
@@ -318,6 +320,10 @@ class VideoViewModelTest {
             )
         }
 
+        override fun setPauseAtEndOfMediaItems(enabled: Boolean) {
+            calls += "pauseAtEnd:$enabled"
+        }
+
         override fun currentPositionMs(): Long = positionMs
 
         override fun release() {
@@ -348,6 +354,12 @@ class VideoViewModelTest {
         fun end() {
             positionMs = snapshot.durationMs
             emit(snapshot.copy(phase = PlaybackPhase.ENDED, isPlaying = false))
+        }
+
+        /** 模拟内核开启「播完暂停」后停在当前项片尾：状态仍 READY、非播放中、位置在片长末尾。 */
+        fun pauseAtEnd() {
+            positionMs = snapshot.durationMs
+            emit(snapshot.copy(phase = PlaybackPhase.READY, isPlaying = false))
         }
 
         fun fail(message: String = "无法播放该视频") {
@@ -862,6 +874,121 @@ class VideoViewModelTest {
         assertNull(env.vm.state.value.player)
         env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
         assertEquals(AbLoopState.NONE, env.vm.state.value.player?.abLoop)
+    }
+
+    // ---------- 睡眠定时 ----------
+
+    @Test
+    fun sleepTimerPausesAndNotifiesWhenCountdownExpires() {
+        var now = 1_700_000_500_000L
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 600_000L)), clock = { now })
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(600_000L)
+
+        env.vm.setSleepTimer(SleepTimerOption.MIN_15)
+        assertEquals(SleepTimerOption.MIN_15, env.vm.state.value.player?.sleepTimer?.option)
+        assertEquals(now + 15 * 60_000L, env.vm.state.value.player?.sleepTimer?.deadlineMs)
+        assertTrue(env.vm.state.value.player?.sleepTimer?.active ?: false)
+
+        // 未到点：继续播放且不触发提示
+        now += 14 * 60_000L
+        env.vm.onPositionTick(1_000L)
+        assertTrue(env.vm.state.value.player?.isPlaying ?: false)
+        assertTrue(env.player.calls.none { it == "pause" })
+        assertNull(env.vm.state.value.player?.sleepTimerFired)
+
+        // 到点：暂停播放、收起定时并发出一次触发提示
+        now += 60_000L
+        env.vm.onPositionTick(1_000L)
+        assertEquals("pause", env.player.calls.last())
+        assertFalse(env.vm.state.value.player?.isPlaying ?: true)
+        assertEquals(SleepTimerState.NONE, env.vm.state.value.player?.sleepTimer)
+        assertEquals(SleepTimerOption.MIN_15, env.vm.state.value.player?.sleepTimerFired)
+
+        // 提示消费后清空标记，后续刷新不再重复暂停
+        env.vm.consumeSleepTimerFired()
+        assertNull(env.vm.state.value.player?.sleepTimerFired)
+        env.player.calls.clear()
+        env.vm.onPositionTick(1_000L)
+        assertTrue(env.player.calls.isEmpty())
+    }
+
+    @Test
+    fun endOfVideoTimerFiresWhenPlayerPausesAtEndOfNonLastItem() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L), sampleVideo(2, durationMs = 60_000L)))
+        env.vm.refresh()
+        val queue = env.vm.state.value.timelineQueue
+        env.vm.openPlayer(queue, queue.first().id)
+        env.player.becomeReady(60_000L)
+
+        env.vm.setSleepTimer(SleepTimerOption.END_OF_VIDEO)
+        assertTrue(env.player.calls.contains("pauseAtEnd:true"))
+        assertEquals(SleepTimerOption.END_OF_VIDEO, env.vm.state.value.player?.sleepTimer?.option)
+        assertEquals(0L, env.vm.state.value.player?.sleepTimer?.deadlineMs)
+
+        // 「播完本视频」不看时钟：时间流逝很远也不会按倒计时暂停
+        env.vm.onPositionTick(30_000L)
+        assertTrue(env.vm.state.value.player?.isPlaying ?: false)
+        assertNull(env.vm.state.value.player?.sleepTimerFired)
+
+        // 内核按「播完暂停」停在片尾（READY 且非播放中，位置到达片长）才触发，并解除内核暂停开关
+        env.player.positionMs = 59_999L
+        env.player.pauseAtEnd()
+        assertEquals(SleepTimerState.NONE, env.vm.state.value.player?.sleepTimer)
+        assertEquals(SleepTimerOption.END_OF_VIDEO, env.vm.state.value.player?.sleepTimerFired)
+        assertEquals("pauseAtEnd:false", env.player.calls.last())
+    }
+
+    @Test
+    fun endOfVideoTimerFiresOnEndedAndClosesCleanly() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+
+        // 没有播放器时忽略设置
+        val idle = newEnv(videos = listOf(sampleVideo(9)))
+        idle.vm.setSleepTimer(SleepTimerOption.MIN_15)
+        assertNull(idle.vm.state.value.player)
+
+        env.vm.setSleepTimer(SleepTimerOption.END_OF_VIDEO)
+        env.player.end()
+        assertEquals(SleepTimerState.NONE, env.vm.state.value.player?.sleepTimer)
+        assertEquals(SleepTimerOption.END_OF_VIDEO, env.vm.state.value.player?.sleepTimerFired)
+        assertEquals("pauseAtEnd:false", env.player.calls.last())
+
+        // 重新设置后再关闭播放器：定时收回并关闭内核的播完暂停
+        env.vm.setSleepTimer(SleepTimerOption.END_OF_VIDEO)
+        env.player.calls.clear()
+        env.vm.closePlayer()
+        assertNull(env.vm.state.value.player)
+        assertTrue(env.player.calls.contains("pauseAtEnd:false"))
+    }
+
+    @Test
+    fun timedSleepTimerIsNotFiredByMediaEndAndRestartsFromNow() {
+        var now = 1_700_000_500_000L
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)), clock = { now })
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+
+        env.vm.setSleepTimer(SleepTimerOption.MIN_15)
+        env.player.end()
+        // 限时定时不因视频播完触发
+        assertEquals(SleepTimerOption.MIN_15, env.vm.state.value.player?.sleepTimer?.option)
+        assertNull(env.vm.state.value.player?.sleepTimerFired)
+
+        // 重新选择从当前时刻重新计时（并覆盖为 30 分钟）
+        now += 10 * 60_000L
+        env.vm.setSleepTimer(SleepTimerOption.MIN_30)
+        assertEquals(now + 30 * 60_000L, env.vm.state.value.player?.sleepTimer?.deadlineMs)
+
+        // 关闭定时立即生效
+        env.vm.setSleepTimer(SleepTimerOption.OFF)
+        assertEquals(SleepTimerState.NONE, env.vm.state.value.player?.sleepTimer)
+        assertFalse(env.vm.state.value.player?.sleepTimer?.active ?: true)
     }
 
     @Test

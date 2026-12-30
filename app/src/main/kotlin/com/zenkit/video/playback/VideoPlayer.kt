@@ -74,6 +74,9 @@ interface VideoPlayer {
     /** 选择内嵌字幕轨（传 null 关闭内嵌字幕）；默认实现忽略，便于测试替身使用。 */
     fun selectEmbeddedTrack(trackId: String?) {}
 
+    /** 是否在每个媒体项播完处暂停而不自动切到下一项（睡眠定时「播完本视频」）；默认实现忽略，便于测试替身使用。 */
+    fun setPauseAtEndOfMediaItems(enabled: Boolean) {}
+
     fun currentPositionMs(): Long
     fun release()
 }

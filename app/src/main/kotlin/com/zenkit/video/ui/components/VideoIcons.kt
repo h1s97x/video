@@ -140,6 +140,18 @@ object VideoIcons {
         }
     }
 
+    /** 秒表轮廓 + 顶部按键 + 表针：睡眠定时入口。 */
+    val Timer: ImageVector by lazy {
+        strokeIcon("Timer") {
+            circle(12f, 13.2f, 8f)
+            moveTo(12f, 9.2f)
+            lineTo(12f, 13.2f)
+            lineTo(15f, 15f)
+            moveTo(9.5f, 3f)
+            lineTo(14.5f, 3f)
+        }
+    }
+
     /** 影片框 + 播放三角：全部页签与视频占位。 */
     val Film: ImageVector by lazy {
         strokeIcon("Film") {
