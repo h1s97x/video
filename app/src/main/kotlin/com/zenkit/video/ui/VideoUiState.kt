@@ -79,6 +79,8 @@ data class PlayerRoute(
     val speed: Float = PlaybackSpeed.DEFAULT,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val videoAspect: Float = VideoItem.DEFAULT_ASPECT,
+    /** 当前视频轨帧率（fps）；0 表示内核未提供，逐帧步进按 30fps 估算。 */
+    val frameRate: Float = 0f,
     val error: String? = null,
     val resumeFromMs: Long = 0L,
     val subtitle: SubtitleState = SubtitleState(),

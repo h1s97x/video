@@ -362,6 +362,11 @@ class VideoViewModelTest {
         fun setEmbeddedCue(cue: String?) {
             emit(snapshot.copy(embeddedCue = cue))
         }
+
+        /** 模拟内核解析到当前视频轨帧率。 */
+        fun setFrameRate(fps: Float) {
+            emit(snapshot.copy(frameRate = fps))
+        }
     }
 
     private class Env(
@@ -733,6 +738,29 @@ class VideoViewModelTest {
         idle.vm.stepFrame(forward = true)
         idle.vm.stepFrame(forward = false)
         assertTrue(idle.player.calls.isEmpty())
+    }
+
+    @Test
+    fun stepFrameUsesActualFrameRateFromSnapshotAndFallsBackWhenMissing() {
+        val env = newEnv(videos = listOf(sampleVideo(1, durationMs = 60_000L)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.timelineQueue, 1L)
+        env.player.becomeReady(60_000L)
+        env.player.setFrameRate(60f)
+        assertEquals(60f, env.vm.state.value.player?.frameRate)
+        env.player.positionMs = 5_000L
+
+        // 60fps：单帧约 17ms
+        env.vm.stepFrame(forward = true)
+        assertEquals(5_017L, env.player.positionMs)
+        env.vm.stepFrame(forward = false)
+        assertEquals(5_000L, env.player.positionMs)
+
+        // 帧率缺失（0）时回退 30fps 的 33ms
+        env.player.setFrameRate(0f)
+        assertEquals(0f, env.vm.state.value.player?.frameRate)
+        env.vm.stepFrame(forward = true)
+        assertEquals(5_033L, env.player.positionMs)
     }
 
     @Test

@@ -18,7 +18,7 @@ data class EmbeddedTextTrack(
 
 /**
  * 播放内核对外暴露的不可变快照，界面与 ViewModel 只读它来渲染。
- * 下标、时长、宽高比、错误信息都在这里，避免界面直接接触 ExoPlayer 类型。
+ * 下标、时长、宽高比、帧率、错误信息都在这里，避免界面直接接触 ExoPlayer 类型。
  */
 data class PlayerSnapshot(
     val queue: List<VideoItem> = emptyList(),
@@ -29,6 +29,8 @@ data class PlayerSnapshot(
     val speed: Float = PlaybackSpeed.DEFAULT,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val videoAspect: Float = VideoItem.DEFAULT_ASPECT,
+    /** 当前视频轨帧率（fps）；内核尚未解析或格式未提供时为 0，界面按 30fps 估算逐帧步长。 */
+    val frameRate: Float = 0f,
     val error: String? = null,
     /** 当前视频的内嵌字幕轨列表（容器内封字幕）。 */
     val embeddedTracks: List<EmbeddedTextTrack> = emptyList(),

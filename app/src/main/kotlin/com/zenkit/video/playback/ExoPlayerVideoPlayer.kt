@@ -226,6 +226,7 @@ class ExoPlayerVideoPlayer(
                 index = target,
                 durationMs = video.durationMs,
                 videoAspect = video.aspectRatio,
+                frameRate = 0f,
                 phase = PlaybackPhase.BUFFERING,
                 isPlaying = true,
                 error = null,
@@ -334,6 +335,17 @@ class ExoPlayerVideoPlayer(
         return if (live > 0L && live != C.TIME_UNSET) live else snapshotState.durationMs
     }
 
+    /** 当前视频轨帧率（优先已选中的视频轨）；未解析到或格式未提供时返回 0（界面回退 30fps 估算）。 */
+    private fun currentVideoFrameRate(tracks: Tracks): Float {
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO || group.length <= 0) continue
+            val trackIndex = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: 0
+            val fps = group.getTrackFormat(trackIndex).frameRate
+            if (fps.isFinite() && fps > 0f) return fps
+        }
+        return 0f
+    }
+
     private fun toMediaItem(video: VideoItem): MediaItem = MediaItem.Builder()
         .setUri(video.contentUri)
         .setMediaId(video.id.toString())
@@ -396,6 +408,7 @@ class ExoPlayerVideoPlayer(
                     index = index,
                     durationMs = video.durationMs,
                     videoAspect = video.aspectRatio,
+                    frameRate = 0f,
                     phase = PlaybackPhase.BUFFERING,
                     isPlaying = true,
                     error = null,
@@ -405,6 +418,7 @@ class ExoPlayerVideoPlayer(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            val frameRate = currentVideoFrameRate(tracks)
             val bindings = LinkedHashMap<String, Pair<TrackGroup, Int>>()
             val infos = ArrayList<EmbeddedTextTrack>()
             var groupIndex = 0
@@ -435,6 +449,7 @@ class ExoPlayerVideoPlayer(
             }
             update { state ->
                 state.copy(
+                    frameRate = frameRate,
                     embeddedTracks = infos.map { it.copy(selected = it.id == selectedEmbeddedId) },
                     embeddedCue = if (selectedEmbeddedId == null) null else state.embeddedCue,
                 )
@@ -465,6 +480,7 @@ class ExoPlayerVideoPlayer(
                     index = index,
                     durationMs = video.durationMs,
                     videoAspect = video.aspectRatio,
+                    frameRate = 0f,
                     error = null,
                 )
             }

@@ -710,13 +710,13 @@ class VideoViewModel(
         player.seekBy(deltaMs)
     }
 
-    /** 逐帧微调：播放中先暂停，再前进 / 后退约一帧并同步历史进度；没有视频或出错时忽略。 */
+    /** 逐帧微调：播放中先暂停，再按视频实际帧率前进 / 后退一帧（内核未提供帧率时回退约 33ms）；没有视频或出错时忽略。 */
     fun stepFrame(forward: Boolean) {
         val route = _state.value.player ?: return
         if (!route.hasQueue || route.error != null) return
         if (route.isPlaying) player.pause()
         val current = player.currentPositionMs()
-        val target = FrameStepPolicy.stepMs(current, forward, route.durationMs)
+        val target = FrameStepPolicy.stepByFrameRate(current, forward, route.durationMs, route.frameRate)
         if (target == current) return
         if (route.phase == PlaybackPhase.ENDED) finishedRecordedForId = -1L
         player.seekTo(target)
@@ -1208,6 +1208,7 @@ class VideoViewModel(
             speed = snapshot.speed,
             repeatMode = snapshot.repeatMode,
             videoAspect = snapshot.videoAspect,
+            frameRate = snapshot.frameRate,
             error = snapshot.error,
             resumeFromMs = resumeFromMs,
             subtitle = subtitle,
