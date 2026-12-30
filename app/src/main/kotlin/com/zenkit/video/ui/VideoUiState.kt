@@ -11,8 +11,11 @@ import com.zenkit.video.domain.playback.PlaybackHistory
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleCue
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
+import com.zenkit.video.domain.subtitle.SubtitleOutline
+import com.zenkit.video.domain.subtitle.SubtitleTextColor
 import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 
@@ -71,6 +74,12 @@ data class PlayerRoute(
     val scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
     /** 字幕叠加层字号档位（小 / 标准 / 大），跨视频保留。 */
     val subtitleFontScale: SubtitleFontScale = SubtitleFontScale.DEFAULT,
+    /** 字幕文字颜色，跨视频保留。 */
+    val subtitleTextColor: SubtitleTextColor = SubtitleTextColor.DEFAULT,
+    /** 字幕背景底色，跨视频保留。 */
+    val subtitleBackground: SubtitleBackground = SubtitleBackground.DEFAULT,
+    /** 字幕描边，跨视频保留。 */
+    val subtitleOutline: SubtitleOutline = SubtitleOutline.DEFAULT,
     /** 当前视频的内嵌字幕轨列表（来自播放内核快照）。 */
     val embeddedTracks: List<EmbeddedTextTrack> = emptyList(),
     /** 当前选中的内嵌字幕轨 id；null 表示未选择内嵌字幕（显示外挂字幕或关闭）。 */

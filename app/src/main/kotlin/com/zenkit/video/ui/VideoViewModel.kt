@@ -17,9 +17,12 @@ import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.ResumePolicy
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
+import com.zenkit.video.domain.subtitle.SubtitleOutline
 import com.zenkit.video.domain.subtitle.SubtitleParser
+import com.zenkit.video.domain.subtitle.SubtitleTextColor
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
 import com.zenkit.video.playback.VideoPlayer
@@ -67,6 +70,15 @@ class VideoViewModel(
 
     private var subtitleFontScale: SubtitleFontScale =
         runCatching { preferences.loadSubtitleScale() }.getOrDefault(SubtitleFontScale.DEFAULT)
+
+    private var subtitleTextColor: SubtitleTextColor =
+        runCatching { preferences.loadSubtitleTextColor() }.getOrDefault(SubtitleTextColor.DEFAULT)
+
+    private var subtitleBackground: SubtitleBackground =
+        runCatching { preferences.loadSubtitleBackground() }.getOrDefault(SubtitleBackground.DEFAULT)
+
+    private var subtitleOutline: SubtitleOutline =
+        runCatching { preferences.loadSubtitleOutline() }.getOrDefault(SubtitleOutline.DEFAULT)
 
     private var scaleMode: VideoScaleMode =
         runCatching { preferences.loadScaleMode() }.getOrDefault(VideoScaleMode.DEFAULT)
@@ -542,6 +554,39 @@ class VideoViewModel(
         setSubtitleScale(subtitleFontScale.next())
     }
 
+    /** 设置字幕文字颜色并持久化；播放中立即应用到字幕叠加层。 */
+    fun setSubtitleTextColor(color: SubtitleTextColor) {
+        if (subtitleTextColor == color) return
+        subtitleTextColor = color
+        runCatching { preferences.saveSubtitleTextColor(color) }
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(subtitleTextColor = color))
+        }
+    }
+
+    /** 设置字幕背景底色并持久化；播放中立即应用到字幕叠加层。 */
+    fun setSubtitleBackground(background: SubtitleBackground) {
+        if (subtitleBackground == background) return
+        subtitleBackground = background
+        runCatching { preferences.saveSubtitleBackground(background) }
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(subtitleBackground = background))
+        }
+    }
+
+    /** 设置字幕描边并持久化；播放中立即应用到字幕叠加层。 */
+    fun setSubtitleOutline(outline: SubtitleOutline) {
+        if (subtitleOutline == outline) return
+        subtitleOutline = outline
+        runCatching { preferences.saveSubtitleOutline(outline) }
+        _state.update { s ->
+            val route = s.player ?: return@update s
+            s.copy(player = route.copy(subtitleOutline = outline))
+        }
+    }
+
     /** 播放器每秒（或每次刷新位置）调用：节流写入播放历史，便于中断后续播。 */
     fun onPositionTick(positionMs: Long) {
         val route = _state.value.player ?: return
@@ -687,6 +732,9 @@ class VideoViewModel(
             subtitle = subtitle,
             scaleMode = scaleMode,
             subtitleFontScale = subtitleFontScale,
+            subtitleTextColor = subtitleTextColor,
+            subtitleBackground = subtitleBackground,
+            subtitleOutline = subtitleOutline,
             embeddedTracks = snapshot.embeddedTracks,
             selectedEmbeddedTrackId = embeddedTrackId,
             embeddedCue = if (embeddedTrackId != null) snapshot.embeddedCue else null,

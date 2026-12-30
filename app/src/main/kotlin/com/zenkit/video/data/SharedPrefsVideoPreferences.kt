@@ -8,9 +8,12 @@ import com.zenkit.video.domain.playback.HistoryEntry
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
+import com.zenkit.video.domain.subtitle.SubtitleOutline
+import com.zenkit.video.domain.subtitle.SubtitleTextColor
 
-/** 播放历史、倍速、循环模式、画面缩放、视频库排序、字幕字号与手势引导标记的 SharedPreferences 持久化。 */
+/** 播放历史、倍速、循环模式、画面缩放、视频库排序、字幕样式与手势引导标记的 SharedPreferences 持久化。 */
 class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -57,6 +60,27 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         prefs.edit().putInt(KEY_SUBTITLE_SCALE, scale.ordinal).apply()
     }
 
+    override fun loadSubtitleTextColor(): SubtitleTextColor =
+        SubtitleTextColor.fromStored(prefs.getInt(KEY_SUBTITLE_TEXT_COLOR, SubtitleTextColor.DEFAULT.ordinal))
+
+    override fun saveSubtitleTextColor(color: SubtitleTextColor) {
+        prefs.edit().putInt(KEY_SUBTITLE_TEXT_COLOR, color.ordinal).apply()
+    }
+
+    override fun loadSubtitleBackground(): SubtitleBackground =
+        SubtitleBackground.fromStored(prefs.getInt(KEY_SUBTITLE_BACKGROUND, SubtitleBackground.DEFAULT.ordinal))
+
+    override fun saveSubtitleBackground(background: SubtitleBackground) {
+        prefs.edit().putInt(KEY_SUBTITLE_BACKGROUND, background.ordinal).apply()
+    }
+
+    override fun loadSubtitleOutline(): SubtitleOutline =
+        SubtitleOutline.fromStored(prefs.getInt(KEY_SUBTITLE_OUTLINE, SubtitleOutline.DEFAULT.ordinal))
+
+    override fun saveSubtitleOutline(outline: SubtitleOutline) {
+        prefs.edit().putInt(KEY_SUBTITLE_OUTLINE, outline.ordinal).apply()
+    }
+
     override fun loadGestureGuideSeen(): Boolean = prefs.getBoolean(KEY_GESTURE_GUIDE_SEEN, false)
 
     override fun saveGestureGuideSeen(seen: Boolean) {
@@ -71,6 +95,9 @@ class SharedPrefsVideoPreferences(context: Context) : VideoPreferences {
         const val KEY_SCALE_MODE = "scale_mode"
         const val KEY_SORT = "sort"
         const val KEY_SUBTITLE_SCALE = "subtitle_scale"
+        const val KEY_SUBTITLE_TEXT_COLOR = "subtitle_text_color"
+        const val KEY_SUBTITLE_BACKGROUND = "subtitle_background"
+        const val KEY_SUBTITLE_OUTLINE = "subtitle_outline"
         const val KEY_GESTURE_GUIDE_SEEN = "gesture_guide_seen"
     }
 }

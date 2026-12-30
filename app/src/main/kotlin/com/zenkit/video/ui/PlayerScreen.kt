@@ -87,10 +87,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -111,8 +113,11 @@ import com.zenkit.video.domain.gesture.TapZone
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
 import com.zenkit.video.domain.subtitle.SubtitleOffset
+import com.zenkit.video.domain.subtitle.SubtitleOutline
+import com.zenkit.video.domain.subtitle.SubtitleTextColor
 import com.zenkit.video.domain.subtitle.SubtitleTrack
 import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
@@ -584,27 +589,52 @@ fun PlayerScreen(
 
         // 4. 字幕叠加层
         if (subtitleText != null && error == null) {
+            val outlineWidthPx = with(LocalDensity.current) { route.subtitleOutline.widthDp.dp.toPx() }
+            val hasOutline = route.subtitleOutline.widthDp > 0f
+            val fontSize = route.subtitleFontScale.scaled(if (inPip) 13f else 16f).sp
+            val lineHeight = route.subtitleFontScale.scaled(if (inPip) 18f else 23f).sp
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, bottom = if (inPip) 8.dp else 104.dp),
+                    .padding(start = 20.dp, end = 20.dp, bottom = if (inPip) 8.dp else 104.dp)
+                    .then(
+                        if (route.subtitleBackground == SubtitleBackground.NONE) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(route.subtitleBackground.argb))
+                        },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                if (hasOutline) {
+                    Text(
+                        text = subtitleText,
+                        color = Color(route.subtitleOutline.argb),
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(drawStyle = Stroke(width = outlineWidthPx)),
+                    )
+                }
                 Text(
                     text = subtitleText,
-                    color = Color.White,
-                    fontSize = route.subtitleFontScale.scaled(if (inPip) 13f else 16f).sp,
-                    lineHeight = route.subtitleFontScale.scaled(if (inPip) 18f else 23f).sp,
+                    color = Color(route.subtitleTextColor.argb),
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     style = TextStyle(
-                        shadow = Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 6f),
+                        shadow = if (hasOutline) {
+                            null
+                        } else {
+                            Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 6f)
+                        },
                     ),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x59000000))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }
@@ -986,9 +1016,15 @@ fun PlayerScreen(
                     PlayerSheet.SUBTITLE -> SubtitleSheet(
                         subtitle = subtitle,
                         fontScale = route.subtitleFontScale,
+                        textColor = route.subtitleTextColor,
+                        background = route.subtitleBackground,
+                        outline = route.subtitleOutline,
                         embeddedTracks = route.embeddedTracks,
                         selectedEmbeddedTrackId = route.selectedEmbeddedTrackId,
                         onSelectFontScale = viewModel::setSubtitleScale,
+                        onSelectTextColor = viewModel::setSubtitleTextColor,
+                        onSelectBackground = viewModel::setSubtitleBackground,
+                        onSelectOutline = viewModel::setSubtitleOutline,
                         onSelectTrack = viewModel::selectSubtitleTrack,
                         onSelectEmbeddedTrack = viewModel::selectEmbeddedTrack,
                         onToggle = viewModel::toggleSubtitle,
@@ -1551,9 +1587,15 @@ private fun QueueSheet(
 private fun SubtitleSheet(
     subtitle: SubtitleState,
     fontScale: SubtitleFontScale,
+    textColor: SubtitleTextColor,
+    background: SubtitleBackground,
+    outline: SubtitleOutline,
     embeddedTracks: List<EmbeddedTextTrack>,
     selectedEmbeddedTrackId: String?,
     onSelectFontScale: (SubtitleFontScale) -> Unit,
+    onSelectTextColor: (SubtitleTextColor) -> Unit,
+    onSelectBackground: (SubtitleBackground) -> Unit,
+    onSelectOutline: (SubtitleOutline) -> Unit,
     onSelectTrack: (String) -> Unit,
     onSelectEmbeddedTrack: (String?) -> Unit,
     onToggle: () -> Unit,
@@ -1631,11 +1673,6 @@ private fun SubtitleSheet(
                     offsetMs = subtitle.offsetMs,
                     onShift = onOffsetShift,
                     onReset = onOffsetReset,
-                )
-                Spacer(Modifier.height(8.dp))
-                SubtitleFontScaleControl(
-                    scale = fontScale,
-                    onSelect = onSelectFontScale,
                 )
                 Spacer(Modifier.height(8.dp))
                 val clearInteraction = remember { MutableInteractionSource() }
@@ -1717,6 +1754,17 @@ private fun SubtitleSheet(
                 onSelect = onSelectEmbeddedTrack,
             )
         }
+        Spacer(Modifier.height(8.dp))
+        SubtitleStyleControl(
+            scale = fontScale,
+            textColor = textColor,
+            background = background,
+            outline = outline,
+            onSelectScale = onSelectFontScale,
+            onSelectTextColor = onSelectTextColor,
+            onSelectBackground = onSelectBackground,
+            onSelectOutline = onSelectOutline,
+        )
         Spacer(Modifier.height(14.dp))
         val pickInteraction = remember { MutableInteractionSource() }
         Box(
@@ -1989,14 +2037,19 @@ private fun SubtitleOffsetControl(
     }
 }
 
-/** 字幕字号档位控制：小 / 标准 / 大，当前档位高亮且不可重复点击。 */
+/** 字幕样式控制：字号 / 颜色 / 背景 / 描边，只影响字幕叠加层且跨视频保留。 */
 @Composable
-private fun SubtitleFontScaleControl(
+private fun SubtitleStyleControl(
     scale: SubtitleFontScale,
-    onSelect: (SubtitleFontScale) -> Unit,
+    textColor: SubtitleTextColor,
+    background: SubtitleBackground,
+    outline: SubtitleOutline,
+    onSelectScale: (SubtitleFontScale) -> Unit,
+    onSelectTextColor: (SubtitleTextColor) -> Unit,
+    onSelectBackground: (SubtitleBackground) -> Unit,
+    onSelectOutline: (SubtitleOutline) -> Unit,
 ) {
     val palette = LocalVideoPalette.current
-    val haptics = rememberHaptics()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2004,28 +2057,68 @@ private fun SubtitleFontScaleControl(
             .background(palette.surface)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        Text(text = "字幕字号", style = MaterialTheme.typography.titleSmall, color = palette.text)
+        Text(text = "字幕样式", style = MaterialTheme.typography.titleSmall, color = palette.text)
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "当前：${scale.label}（只影响字幕叠加层，跨视频保留）",
+            text = "字号 / 颜色 / 背景 / 描边，只影响字幕叠加层，跨视频保留",
             style = MaterialTheme.typography.bodySmall,
             color = palette.muted,
         )
-        Spacer(Modifier.height(10.dp))
+        StyleOptionRow(
+            label = "字号",
+            options = SubtitleFontScale.entries.map { it.label },
+            selectedIndex = scale.ordinal,
+            onSelect = { onSelectScale(SubtitleFontScale.entries[it]) },
+        )
+        StyleOptionRow(
+            label = "颜色",
+            options = SubtitleTextColor.entries.map { it.label },
+            selectedIndex = textColor.ordinal,
+            onSelect = { onSelectTextColor(SubtitleTextColor.entries[it]) },
+        )
+        StyleOptionRow(
+            label = "背景",
+            options = SubtitleBackground.entries.map { it.label },
+            selectedIndex = background.ordinal,
+            onSelect = { onSelectBackground(SubtitleBackground.entries[it]) },
+        )
+        StyleOptionRow(
+            label = "描边",
+            options = SubtitleOutline.entries.map { it.label },
+            selectedIndex = outline.ordinal,
+            onSelect = { onSelectOutline(SubtitleOutline.entries[it]) },
+        )
+    }
+}
+
+/** 一行横向滚动的样式候选项，当前项高亮且不可重复点击。 */
+@Composable
+private fun StyleOptionRow(
+    label: String,
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val palette = LocalVideoPalette.current
+    val haptics = rememberHaptics()
+    Column(modifier = Modifier.padding(top = 8.dp)) {
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = palette.muted)
+        Spacer(Modifier.height(6.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SubtitleFontScale.entries.forEach { option ->
+            options.forEachIndexed { index, option ->
                 OffsetButton(
-                    text = option.label,
-                    enabled = option != scale,
-                    selected = option == scale,
-                    modifier = Modifier.weight(1f),
+                    text = option,
+                    enabled = index != selectedIndex,
+                    selected = index == selectedIndex,
                     onClick = {
                         haptics.tick()
-                        onSelect(option)
+                        onSelect(index)
                     },
                 )
             }

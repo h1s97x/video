@@ -9,8 +9,11 @@ import com.zenkit.video.domain.playback.PlaybackQueue
 import com.zenkit.video.domain.playback.PlaybackSpeed
 import com.zenkit.video.domain.playback.RepeatMode
 import com.zenkit.video.domain.playback.VideoScaleMode
+import com.zenkit.video.domain.subtitle.SubtitleBackground
 import com.zenkit.video.domain.subtitle.SubtitleFile
 import com.zenkit.video.domain.subtitle.SubtitleFontScale
+import com.zenkit.video.domain.subtitle.SubtitleOutline
+import com.zenkit.video.domain.subtitle.SubtitleTextColor
 import com.zenkit.video.playback.EmbeddedTextTrack
 import com.zenkit.video.playback.PlaybackPhase
 import com.zenkit.video.playback.PlayerSnapshot
@@ -59,6 +62,9 @@ class VideoViewModelTest {
         var scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT
         var sort: VideoSort = VideoSort.DEFAULT
         var subtitleScale: SubtitleFontScale = SubtitleFontScale.DEFAULT
+        var subtitleTextColor: SubtitleTextColor = SubtitleTextColor.DEFAULT
+        var subtitleBackground: SubtitleBackground = SubtitleBackground.DEFAULT
+        var subtitleOutline: SubtitleOutline = SubtitleOutline.DEFAULT
         var gestureGuideSeen: Boolean = false
         var saveHistoryCount: Int = 0
         var saveSpeedCount: Int = 0
@@ -67,6 +73,9 @@ class VideoViewModelTest {
         var saveScaleModeCount: Int = 0
         var saveSortCount: Int = 0
         var saveSubtitleScaleCount: Int = 0
+        var saveSubtitleTextColorCount: Int = 0
+        var saveSubtitleBackgroundCount: Int = 0
+        var saveSubtitleOutlineCount: Int = 0
         var saveGestureGuideSeenCount: Int = 0
 
         override fun loadHistory(): List<HistoryEntry> = history
@@ -104,6 +113,24 @@ class VideoViewModelTest {
         override fun saveSubtitleScale(scale: SubtitleFontScale) {
             subtitleScale = scale
             saveSubtitleScaleCount++
+        }
+
+        override fun loadSubtitleTextColor(): SubtitleTextColor = subtitleTextColor
+        override fun saveSubtitleTextColor(color: SubtitleTextColor) {
+            subtitleTextColor = color
+            saveSubtitleTextColorCount++
+        }
+
+        override fun loadSubtitleBackground(): SubtitleBackground = subtitleBackground
+        override fun saveSubtitleBackground(background: SubtitleBackground) {
+            subtitleBackground = background
+            saveSubtitleBackgroundCount++
+        }
+
+        override fun loadSubtitleOutline(): SubtitleOutline = subtitleOutline
+        override fun saveSubtitleOutline(outline: SubtitleOutline) {
+            subtitleOutline = outline
+            saveSubtitleOutlineCount++
         }
 
         override fun loadGestureGuideSeen(): Boolean = gestureGuideSeen
@@ -300,6 +327,9 @@ class VideoViewModelTest {
         scaleMode: VideoScaleMode = VideoScaleMode.DEFAULT,
         sort: VideoSort = VideoSort.DEFAULT,
         subtitleScale: SubtitleFontScale = SubtitleFontScale.DEFAULT,
+        subtitleTextColor: SubtitleTextColor = SubtitleTextColor.DEFAULT,
+        subtitleBackground: SubtitleBackground = SubtitleBackground.DEFAULT,
+        subtitleOutline: SubtitleOutline = SubtitleOutline.DEFAULT,
         gestureGuideSeen: Boolean = false,
         clock: () -> Long = { 1_700_000_500_000L },
     ): Env {
@@ -311,6 +341,9 @@ class VideoViewModelTest {
             this.scaleMode = scaleMode
             this.sort = sort
             this.subtitleScale = subtitleScale
+            this.subtitleTextColor = subtitleTextColor
+            this.subtitleBackground = subtitleBackground
+            this.subtitleOutline = subtitleOutline
             this.gestureGuideSeen = gestureGuideSeen
         }
         val player = FakePlayer()
@@ -1766,6 +1799,83 @@ class VideoViewModelTest {
         assertEquals(SubtitleFontScale.SMALL, restarted.vm.state.value.player?.subtitleFontScale)
     }
 
+    // ---------- 字幕样式（颜色 / 背景 / 描边） ----------
+
+    @Test
+    fun subtitleStyleDefaultsAndRestoresFromPreferences() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        val route = env.vm.state.value.player!!
+        assertEquals(SubtitleTextColor.DEFAULT, route.subtitleTextColor)
+        assertEquals(SubtitleBackground.DEFAULT, route.subtitleBackground)
+        assertEquals(SubtitleOutline.DEFAULT, route.subtitleOutline)
+
+        val restarted = newEnv(
+            videos = listOf(sampleVideo(1)),
+            subtitleTextColor = SubtitleTextColor.CYAN,
+            subtitleBackground = SubtitleBackground.DARK,
+            subtitleOutline = SubtitleOutline.THICK,
+        )
+        restarted.vm.refresh()
+        restarted.vm.openPlayer(restarted.vm.state.value.libraryQueue, 1L)
+        val restored = restarted.vm.state.value.player!!
+        assertEquals(SubtitleTextColor.CYAN, restored.subtitleTextColor)
+        assertEquals(SubtitleBackground.DARK, restored.subtitleBackground)
+        assertEquals(SubtitleOutline.THICK, restored.subtitleOutline)
+    }
+
+    @Test
+    fun subtitleStyleSettersUpdateRoutePersistAndSkipSameValue() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.refresh()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+
+        env.vm.setSubtitleTextColor(SubtitleTextColor.YELLOW)
+        env.vm.setSubtitleBackground(SubtitleBackground.NONE)
+        env.vm.setSubtitleOutline(SubtitleOutline.THIN)
+        var route = env.vm.state.value.player!!
+        assertEquals(SubtitleTextColor.YELLOW, route.subtitleTextColor)
+        assertEquals(SubtitleBackground.NONE, route.subtitleBackground)
+        assertEquals(SubtitleOutline.THIN, route.subtitleOutline)
+        assertEquals(SubtitleTextColor.YELLOW, env.prefs.subtitleTextColor)
+        assertEquals(SubtitleBackground.NONE, env.prefs.subtitleBackground)
+        assertEquals(SubtitleOutline.THIN, env.prefs.subtitleOutline)
+        assertEquals(1, env.prefs.saveSubtitleTextColorCount)
+        assertEquals(1, env.prefs.saveSubtitleBackgroundCount)
+        assertEquals(1, env.prefs.saveSubtitleOutlineCount)
+
+        // 同值不重复保存
+        env.vm.setSubtitleTextColor(SubtitleTextColor.YELLOW)
+        env.vm.setSubtitleBackground(SubtitleBackground.NONE)
+        env.vm.setSubtitleOutline(SubtitleOutline.THIN)
+        assertEquals(1, env.prefs.saveSubtitleTextColorCount)
+        assertEquals(1, env.prefs.saveSubtitleBackgroundCount)
+        assertEquals(1, env.prefs.saveSubtitleOutlineCount)
+
+        // 关闭重开播放器保留当前样式
+        env.vm.closePlayer()
+        env.vm.openPlayer(env.vm.state.value.libraryQueue, 1L)
+        route = env.vm.state.value.player!!
+        assertEquals(SubtitleTextColor.YELLOW, route.subtitleTextColor)
+        assertEquals(SubtitleBackground.NONE, route.subtitleBackground)
+        assertEquals(SubtitleOutline.THIN, route.subtitleOutline)
+    }
+
+    @Test
+    fun subtitleStyleSettersPersistWithoutActivePlayer() {
+        val env = newEnv(videos = listOf(sampleVideo(1)))
+        env.vm.setSubtitleTextColor(SubtitleTextColor.PINK)
+        env.vm.setSubtitleBackground(SubtitleBackground.DARK)
+        env.vm.setSubtitleOutline(SubtitleOutline.THICK)
+        assertEquals(SubtitleTextColor.PINK, env.prefs.subtitleTextColor)
+        assertEquals(SubtitleBackground.DARK, env.prefs.subtitleBackground)
+        assertEquals(SubtitleOutline.THICK, env.prefs.subtitleOutline)
+        assertEquals(1, env.prefs.saveSubtitleTextColorCount)
+        assertEquals(1, env.prefs.saveSubtitleBackgroundCount)
+        assertEquals(1, env.prefs.saveSubtitleOutlineCount)
+    }
+
     // ---------- 最近播放管理 ----------
 
     @Test
@@ -1844,6 +1954,4 @@ class VideoViewModelTest {
         env.vm.openPlayer(env.vm.state.value.libraryQueue, 2L)
         assertEquals(20_000L, env.vm.state.value.player?.resumeFromMs)
     }
-
 }
-
