@@ -750,6 +750,23 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun persistedOutOfRangeSpeedSnapsAndNaNSpeedNormalizesToDefault() {
+        val outOfRange = newEnv(videos = listOf(sampleVideo(1)), speed = 3.7f)
+        outOfRange.vm.refresh()
+        outOfRange.vm.openPlayer(outOfRange.vm.state.value.timelineQueue, 1L)
+        assertEquals(2.0f, outOfRange.vm.state.value.player?.speed)
+
+        val nan = newEnv(videos = listOf(sampleVideo(1)), speed = Float.NaN)
+        nan.vm.refresh()
+        nan.vm.openPlayer(nan.vm.state.value.timelineQueue, 1L)
+        assertEquals(1.0f, nan.vm.state.value.player?.speed)
+
+        nan.vm.setSpeed(Float.NaN)
+        assertEquals(1.0f, nan.prefs.speed)
+        assertEquals(1.0f, nan.vm.state.value.player?.speed)
+    }
+
+    @Test
     fun cycleRepeatLoopsOffAllOne() {
         val env = newEnv(videos = listOf(sampleVideo(1)))
         env.vm.refresh()

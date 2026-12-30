@@ -26,6 +26,16 @@ object PlaybackSpeed {
         else -> "2.0×"
     }
 
+    /** 是否处于默认的 1.0× 档位。 */
+    fun isDefault(speed: Float): Boolean = sanitize(speed) == DEFAULT
+
+    /** 面板里的档位说明：慢放 / 标准 / 快进。 */
+    fun hint(speed: Float): String = when {
+        sanitize(speed) < DEFAULT -> "慢放"
+        sanitize(speed) == DEFAULT -> "标准"
+        else -> "快进"
+    }
+
     fun next(current: Float): Float {
         val index = OPTIONS.indexOf(sanitize(current))
         return OPTIONS[(index + 1) % OPTIONS.size]

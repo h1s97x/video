@@ -71,6 +71,24 @@ class PlaybackRulesTest {
     }
 
     @Test
+    fun speedHintAndDefaultFlagMatchSanitizedOption() {
+        assertEquals("慢放", PlaybackSpeed.hint(0.5f))
+        assertEquals("慢放", PlaybackSpeed.hint(0.75f))
+        assertEquals("标准", PlaybackSpeed.hint(1.0f))
+        assertEquals("快进", PlaybackSpeed.hint(1.25f))
+        assertEquals("快进", PlaybackSpeed.hint(2.0f))
+        assertEquals("标准", PlaybackSpeed.hint(Float.NaN))
+        assertEquals("快进", PlaybackSpeed.hint(9f))
+        assertEquals("慢放", PlaybackSpeed.hint(-1f))
+        assertTrue(PlaybackSpeed.isDefault(1.0f))
+        assertTrue(PlaybackSpeed.isDefault(1.04f))
+        assertTrue(PlaybackSpeed.isDefault(Float.NaN))
+        assertFalse(PlaybackSpeed.isDefault(0.5f))
+        assertFalse(PlaybackSpeed.isDefault(1.5f))
+        assertFalse(PlaybackSpeed.isDefault(2.0f))
+    }
+
+    @Test
     fun nextAndPreviousWrapAround() {
         assertEquals(0.75f, PlaybackSpeed.next(0.5f))
         assertEquals(1.25f, PlaybackSpeed.next(1.0f))

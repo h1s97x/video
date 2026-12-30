@@ -842,7 +842,7 @@ fun PlayerScreen(
                     GlassChip(
                         text = PlaybackSpeed.label(route.speed),
                         icon = null,
-                        active = route.speed != PlaybackSpeed.DEFAULT || longPressActive,
+                        active = !PlaybackSpeed.isDefault(route.speed) || longPressActive,
                         onClick = { sheet = PlayerSheet.SPEED },
                     )
                     GlassChip(
@@ -1004,6 +1004,7 @@ fun PlayerScreen(
                             viewModel.setSpeed(speed)
                             haptics.confirm()
                             sheet = null
+                            hud = PlayerHud(null, "倍速 ${PlaybackSpeed.label(speed)}", null)
                         },
                     )
                     PlayerSheet.QUEUE -> QueueSheet(
@@ -1418,7 +1419,31 @@ private fun SpeedSheet(
             .navigationBarsPadding()
             .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
     ) {
-        Text(text = "播放倍速", style = MaterialTheme.typography.titleLarge, color = palette.text)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "播放倍速",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.text,
+                modifier = Modifier.weight(1f),
+            )
+            if (!PlaybackSpeed.isDefault(selectedSpeed)) {
+                val resetInteraction = remember { MutableInteractionSource() }
+                Text(
+                    text = "恢复 1.0×",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clip(VideoShapes.Pill)
+                        .clickable(
+                            interactionSource = resetInteraction,
+                            indication = ripple(color = palette.accent.copy(alpha = 0.2f)),
+                            role = Role.Button,
+                            onClick = { onSelect(PlaybackSpeed.DEFAULT) },
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = "设置后会应用到当前视频，下次打开视频也会沿用",
@@ -1458,7 +1483,7 @@ private fun SpeedSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = speedHint(option),
+                    text = PlaybackSpeed.hint(option),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.muted,
                 )
@@ -1476,11 +1501,6 @@ private fun SpeedSheet(
     }
 }
 
-private fun speedHint(speed: Float): String = when {
-    speed < 1.0f -> "慢放"
-    speed == 1.0f -> "标准"
-    else -> "快进"
-}
 
 @Composable
 private fun QueueSheet(
